@@ -6429,6 +6429,8 @@ const R3 = (function () {
     }
     if (k === 'fountain') { const a = Math.random() * Math.PI * 2; return d < 0.6 ? A('watch', { sx: 0.5 + Math.cos(a) * 0.42, sz: 0.5 + Math.sin(a) * 0.42, fx: 0.5, fz: 0.5 }) : A('stroll', { speed: 0.09 }); }
     if (k === 'garden') return d < 0.5 ? A('stroll', { speed: 0.07 }) : A('watch', { sx: 0.2 + Math.random() * 0.6, sz: 0.17, fx: 0.5, fz: 0.5 });
+    // dia de sol na orla: banho de mar (crianças brincam na beirinha)
+    if (k === 'promenade' && weather.rain < 0.2 && nightK < 0.3 && Math.random() < (window.__swimP || (c.kid ? 0.6 : 0.3))) return A(c.kid ? 'splash' : 'swim', { sx: 0.12 + Math.random() * 0.76, dz: c.kid ? 0.06 + Math.random() * 0.06 : 0.2 + Math.random() * 0.3, dur: 22 + Math.random() * 20, k: 0, step: 0 });
     if (k === 'promenade') return d < 0.3 ? seat() : d < 0.75 ? A('stroll', { speed: 0.1 }) : A('watch', { sx: 0.1 + Math.random() * 0.8, sz: 0.07, fx: 0.5, fz: -3 });
     if (CAMPUS[k] && !isDeco(b)) { const sx = 0.12 + Math.random() * 0.76, sz = 0.9 + Math.random() * 0.06; return d < 0.45 ? A('chat', { sx, sz, fx: sx + (Math.random() - 0.5), fz: sz, dur: 14 + Math.random() * 16 }) : d < 0.75 ? A('stroll', { speed: 0.08 }) : A('watch', { sx, sz, fx: 0.5, fz: 0.3 }); }
     if (k === 'plaza') return d < 0.42 ? seat() : d < 0.72 ? A('stroll', { speed: 0.1 }) : A('chat', { sx: 0.3 + Math.random() * 0.4, sz: 0.3 + Math.random() * 0.4, fx: 0.5, fz: 0.5 });
@@ -6551,6 +6553,23 @@ const R3 = (function () {
       case 'chat': if (go(a.sx, a.sz, 0.12)) { face(a.fx, a.fz); pose.gesture = true; } break;
       case 'exercise': if (go(a.sx, a.sz, 0.12)) { face(a.fx, a.fz); pose.armsUp = true; pose.y = base + Math.abs(Math.sin(now * 3 + c.ph)) * 0.012; } break;
       case 'stroll': { const pts = STROLL[b.kind] || (CAMPUS[b.kind] && !isDeco(b) ? STROLL.campus : STROLL.park); if (a.tx === undefined || go(a.tx, a.tz, a.speed || 0.1)) { if (a.tx !== undefined && a.pause === undefined) a.pause = Math.random() < 0.4 ? 1 + Math.random() * 2.5 : 0; if (a.pause > 0) { a.pause -= dt; break; } const p = pts[Math.floor(Math.random() * pts.length)]; a.tx = p[0] + (Math.random() - 0.5) * 0.06; a.tz = p[1] + (Math.random() - 0.5) * 0.06; a.pause = undefined; } break; }
+      case 'swim': case 'splash': {
+        const kid = a.kind === 'splash', out = a.t > a.dur - 5, wy = -0.08;
+        if (a.step === 0) { if (go(a.sx, 0.03, 0.12)) a.step = 1; }
+        else if (a.step === 1) { // entrando na água devagar, afundando até a cintura (ou peito, nadando)
+          a.k = Math.min(1, a.k + dt * 0.35); const [tx, tz] = W2(a.sx + Math.sin(a.t * 0.3 + c.ph) * 0.05, -a.dz * a.k); c.lx = tx; c.lz = tz; face(a.sx, -3); pose.still = false; pose.walk = true;
+          if (a.k >= 1) a.step = 2;
+        } else if (a.step === 2) { // nadando de um lado para o outro / pulando onda
+          const [tx, tz] = W2(a.sx + Math.sin(a.t * (kid ? 0.9 : 0.25) + c.ph) * (kid ? 0.05 : 0.12), -a.dz + Math.sin(a.t * 0.7) * 0.02); const dx = tx - c.lx, dz = tz - c.lz; if (Math.hypot(dx, dz) > 0.002) c.lrot = Math.atan2(dx, dz); c.lx = tx; c.lz = tz; pose.rot = c.lrot;
+          pose.still = false; if (kid) { pose.run = true; pose.armsUp = Math.sin(now * 3 + c.ph) > 0.3; } else { pose.walk = true; pose.armsUp = Math.sin(now * 2.2 + c.ph) > 0; }
+          if (out) a.step = 3;
+        } else if (a.step === 3) { a.k = Math.max(0, a.k - dt * 0.4); const [tx, tz] = W2(a.sx, -a.dz * a.k); c.lx = tx; c.lz = tz; face(a.sx, 3); pose.still = false; pose.walk = true; }
+        // altura: os pés descem com a profundidade; nadando, só cabeça e ombros ficam de fora
+        const depth = a.step === 0 ? 0 : (a.step === 2 ? 1 : a.k);
+        pose.y = lerp(base, kid ? wy - 0.035 : wy - (a.step === 2 ? 0.125 : 0.095), depth) + (kid && a.step === 2 ? Math.abs(Math.sin(now * 5 + c.ph)) * 0.02 : 0);
+        pose.x = c.lx; pose.z = c.lz; if (pose.rot === undefined || a.step !== 2) pose.rot = c.lrot;
+        break;
+      }
       case 'jog': { const p = JOG[a.step % 4]; if (go(p[0], p[1], 0.34)) a.step++; pose.run = true; break; }
       case 'run': { if (a.tx === undefined || a.t > (a.next || 0) || go(a.tx, a.tz, 0.3)) { a.tx = 0.14 + Math.random() * 0.72; a.tz = b.kind === 'playground' ? 0.46 + Math.random() * 0.2 : 0.14 + Math.random() * 0.72; a.next = a.t + 1 + Math.random() * 1.8; } pose.run = !pose.still; break; }
       case 'swing': if (a.on || go(0.5, 0.62, 0.14)) {
@@ -7432,7 +7451,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":47,"date":"2026-11-28","notes":["Novas leis municipais: 🚲 Incentivo à bicicleta (bem mais ciclistas e 10% menos carros), ♻️ Coleta seletiva (o lixo incomoda a metade) e 🎭 Agenda cultural (shows com fogos à noite nas praças e na orla, +30% de turistas, +2 de felicidade).","Natal: em dezembro as praças ganham árvore de Natal com estrela e luzinhas coloridas que piscam (mais bonitas à noite).","Ambulantes: carrinhos de pipoca, sorvete e água de coco nos parques, praças e na orla, de dia e sem chuva; as pessoas param para comprar."]};
+  const APP_VERSION = {"v":48,"date":"2026-11-28","notes":["Banho de mar: em dia de sol, parte de quem vai à orla entra na água para nadar, e as crianças pulam onda na beirinha.","Novas leis municipais: 🚲 Incentivo à bicicleta (bem mais ciclistas e 10% menos carros), ♻️ Coleta seletiva (o lixo incomoda a metade) e 🎭 Agenda cultural (shows com fogos à noite nas praças e na orla, +30% de turistas, +2 de felicidade).","Natal: em dezembro as praças ganham árvore de Natal com estrela e luzinhas coloridas que piscam (mais bonitas à noite)."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
