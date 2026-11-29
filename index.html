@@ -567,6 +567,16 @@ const Sim = (function () {
     { id: 'shop', txt: 'quer lojas perto de casa', kinds: ['C'], r: 4, tool: 'zoneC', cat: 'zones' },
     { id: 'play', txt: 'quer um parquinho para as crianças', kinds: ['playground'], r: 6, tool: 'playground', cat: 'leisure', min: 300 },
   ];
+  // verba por área de serviço (50% a 150%): mais verba = alcance e efeito maiores, e manutenção maior
+  const BUDGET_AREAS = {
+    saude: { ic: '🏥', name: 'Saúde', kinds: ['hospital'] },
+    educacao: { ic: '🎓', name: 'Educação', kinds: ['school', 'university'] },
+    seguranca: { ic: '👮', name: 'Segurança', kinds: ['police', 'fire'] },
+    lixo: { ic: '🗑️', name: 'Lixo', kinds: ['landfill', 'recycling'] },
+    transporte: { ic: '🚌', name: 'Transporte', kinds: ['bus', 'metro'] },
+    lazer: { ic: '🌳', name: 'Parques e lazer', cov: 'park' },
+  };
+  const budgetAreaOf = kind => { for (const k in BUDGET_AREAS) { const a = BUDGET_AREAS[k]; if (a.kinds ? a.kinds.includes(kind) : DEFS[kind] && DEFS[kind].cov === a.cov) return k; } return null; };
   const TITLE_PRIZE = [0, 1500, 4000, 8000, 15000, 25000, 50000];
   // leis de bairro e especialização da indústria (como os distritos do Cities: Skylines)
   const HOOD_LAWS = {
@@ -1133,10 +1143,11 @@ const Sim = (function () {
         const d = DEFS[b.kind]; if (!d || !d.size || b.cons > 0) continue;
         const g = groups.get(b.id); if (g) { if (done.has(g)) continue; done.add(g); }
         const bo = g ? comboBonus(g.n) : null, core = bo ? bo.core : 0.6;
-        const cx = g ? g.cx : b.x + b.size / 2, cz = g ? g.cz : b.z + b.size / 2, R = d.radius * (bo ? bo.R : 1);
+        const bf = d.cov ? this.budgetOf(b.kind) : 1;
+        const cx = g ? g.cx : b.x + b.size / 2, cz = g ? g.cz : b.z + b.size / 2, R = d.radius * (bo ? bo.R : 1) * (0.7 + 0.3 * bf);
         const map = d.cov ? this.cov[d.cov] : (d.power ? this.powerCov : d.water ? this.waterCov : null);
         if (!map) continue;
-        const w = Math.min(1, (d.covW || 1) * (bo ? bo.w : 1));
+        const w = Math.min(1, (d.covW || 1) * (bo ? bo.w : 1) * (0.6 + 0.4 * Math.min(bf, 1.25)));
         const x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(W - 1, Math.ceil(cx + R));
         const z0 = Math.max(0, Math.floor(cz - R)), z1 = Math.min(H - 1, Math.ceil(cz + R));
         for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
@@ -1604,7 +1615,7 @@ const Sim = (function () {
       for (const b of this.buildings) {
         const d = DEFS[b.kind]; if (!d || !d.upkeep) continue;
         const g = this.groupOf(b);
-        expBy[d.name] = (expBy[d.name] || 0) + Math.round(d.upkeep * (g ? comboBonus(g.n).up : 1) * ({ facil: 0.85, normal: 1.25, dificil: 1.6 }[this.scenario && this.scenario.diff] || 1.25));
+        expBy[d.name] = (expBy[d.name] || 0) + Math.round(d.upkeep * this.budgetOf(b.kind) * (g ? comboBonus(g.n).up : 1) * ({ facil: 0.85, normal: 1.25, dificil: 1.6 }[this.scenario && this.scenario.diff] || 1.25));
       }
       let law = 0; for (const k in POLICIES) if (this.policies[k]) law += this.policyCost(k);
       if (law) expBy['Leis municipais'] = Math.round(law);
@@ -1727,6 +1738,8 @@ const Sim = (function () {
         this.event(`📣 ${hood} ${R.txt}. Prazo: 1 ano. Prêmio: ${'$'} ${prize.toLocaleString('pt-BR')}.`, 'info', h.x, h.z);
       }
     }
+    budgetOf(kind) { const a = budgetAreaOf(kind); return a && this.budget && this.budget[a] ? this.budget[a] / 100 : 1; }
+    setBudget(area, v) { if (!BUDGET_AREAS[area]) return; if (!this.budget) this.budget = {}; this.budget[area] = Math.max(50, Math.min(150, Math.round(v / 10) * 10)); this.dirty.coverage = true; this.recomputeCoverage(); }
     // --- mão única e rotatória ---
     roadDeg(i) { const x = i % W, z = (i / W) | 0; let n = 0; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, zz = z + dz; if (xx >= 0 && zz >= 0 && xx < W && zz < H && this.road[zz * W + xx] && this.roadConn(i, zz * W + xx)) n++; } return n; }
     setOneway(ax, az, bx, bz) {
@@ -1846,7 +1859,7 @@ const Sim = (function () {
         terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), oneway: enc(this.oneway), rbt: enc(this.rbt), road: enc(this.road), owned: enc(this.owned),
         buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0]),
         milestones: this.milestones.slice(), loans: this.loans.map(l => ({ ...l })), demand: { ...this.demand },
-        flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
+        flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
         log: this.log.slice(-40), view: view || null, savedAt: Date.now(),
       };
     }
@@ -1875,7 +1888,7 @@ const Sim = (function () {
       }
       c._groups = null; c._grpDirty = true;     // os conjuntos são recalculados com os prédios já carregados
       c.milestones = data.milestones || []; c.loans = data.loans || []; c.demand = data.demand || c.demand;
-      c.citsSave = Array.isArray(data.cits) ? data.cits : null; c.flags = Object.assign(c.flags, data.flags || {}); c.policies = data.policies || {}; c.hoods = data.hoods && typeof data.hoods === 'object' ? data.hoods : {}; c.requests = Array.isArray(data.requests) ? data.requests : []; c.hoodJoy = Array.isArray(data.hoodJoy) ? data.hoodJoy : []; c.history = data.history || [];
+      c.citsSave = Array.isArray(data.cits) ? data.cits : null; c.flags = Object.assign(c.flags, data.flags || {}); c.policies = data.policies || {}; c.hoods = data.hoods && typeof data.hoods === 'object' ? data.hoods : {}; c.budget = data.budget && typeof data.budget === 'object' ? data.budget : {}; c.requests = Array.isArray(data.requests) ? data.requests : []; c.hoodJoy = Array.isArray(data.hoodJoy) ? data.hoodJoy : []; c.history = data.history || [];
       c.missionIdx = data.missionIdx || 0; c.achievements = data.achievements || []; c.counters = Object.assign(c.counters, data.counters || {});
       c.log = data.log || [];
       if (Array.isArray(data.curves)) for (const r of data.curves) { c.curves.set(r[0], { ax: r[1], az: r[2], bx: r[3], bz: r[4], shape: r[5] ? 'diag' : 'curve', sx: !!r[6] }); if (r[0] >= c.nextCurve) c.nextCurve = r[0] + 1; }
@@ -1910,7 +1923,7 @@ const Sim = (function () {
     }
   }
 
-  return { HOOD_LAWS, HOOD_IND, roadShape, COMBO, comboBonus, maxOf, City, BUSINESS, businessOf, POLICIES, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZSTAT, SERVICE_KINDS, COV_KINDS, ZONE_NAMES, LEVEL_NAMES, TITLES, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, ZK, W, H, N, CHUNK, CX, PARCEL, PX, TH, MONTH_STEPS, mulberry32, hash2, clamp };
+  return { BUDGET_AREAS, budgetAreaOf, HOOD_LAWS, HOOD_IND, roadShape, COMBO, comboBonus, maxOf, City, BUSINESS, businessOf, POLICIES, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZSTAT, SERVICE_KINDS, COV_KINDS, ZONE_NAMES, LEVEL_NAMES, TITLES, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, ZK, W, H, N, CHUNK, CX, PARCEL, PX, TH, MONTH_STEPS, mulberry32, hash2, clamp };
 })();
 
 
@@ -7799,7 +7812,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":61,"date":"2026-11-28","notes":["Mão única (Ruas → ⬆️ Mão única, $5 por quadra): toque no começo e no fim do trecho; aparecem setas na pista e os carros só andam naquele sentido, dando a volta pelo quarteirão quando preciso. Repita no mesmo trecho e sentido para voltar a mão dupla.","Rotatória (Ruas → ⭕ Rotatória, $300): toque num cruzamento para trocar o semáforo por uma rotatória com ilha de grama e flores; ninguém espera sinal. Toque de novo para tirar.","Semáforo com verde mais longo: quando abre, fica aberto o suficiente para escoar a fila que estava esperando (de 4 até 12 s, e até 22 s com fila longa).","Bem menos avisos na tela: no modo normal só aparecem conquistas, marcos, liberações e pedidos dos bairros; incêndios no máximo um aviso a cada 25 s (o chip 🔥 no topo mostra quantos há). O resto fica no 📰 Notícias, e o contador do jornal só conta o que importa. Em Menu dá para escolher mostrar tudo."]};
+  const APP_VERSION = {"v":62,"date":"2026-11-28","notes":["Verba dos serviços (Orçamento): ajuste de 50% a 150% quanto a cidade gasta com Saúde, Educação, Segurança, Lixo, Transporte e Parques. Mais verba = alcance maior (até +15%) e serviço mais forte, mas manutenção proporcionalmente maior; menos verba economiza com serviço mais fraco.","Mão única (Ruas → ⬆️ Mão única, $5 por quadra): toque no começo e no fim do trecho; aparecem setas na pista e os carros só andam naquele sentido, dando a volta pelo quarteirão quando preciso. Repita no mesmo trecho e sentido para voltar a mão dupla.","Rotatória (Ruas → ⭕ Rotatória, $300): toque num cruzamento para trocar o semáforo por uma rotatória com ilha de grama e flores; ninguém espera sinal. Toque de novo para tirar."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -8700,6 +8713,9 @@ const Snd = (function () {
       <h4>Imposto <span id="tax-val">${c.tax}%</span></h4>
       <input type="range" id="tax" min="0" max="20" step="1" value="${c.tax}" aria-label="Imposto">
       <p class="sub">Imposto alto enche o caixa, mas deixa todo mundo mais infeliz e reduz a demanda. 9% é o ponto neutro.</p>
+      <h4>Verba dos serviços</h4>
+      <p class="sub">Mais verba: o serviço alcança mais longe e funciona melhor, mas custa mais por mês. Menos verba economiza, com serviço mais fraco.</p>
+      ${Object.entries(Sim.BUDGET_AREAS).map(([k, a]) => { const v = (c.budget && c.budget[k]) || 100; return `<div class="row"><span>${a.ic} ${a.name}</span><b id="bud-${k}-v">${v}%</b></div><input type="range" class="bud" data-area="${k}" min="50" max="150" step="10" value="${v}" aria-label="Verba ${a.name}">`; }).join('')}
       <h4>Receita</h4>
       <div class="row"><span>Residencial</span><b>${fmt(s.incomeBy.R)}</b></div>
       <div class="row"><span>Comercial</span><b>${fmt(s.incomeBy.C)}</b></div>
@@ -8733,6 +8749,7 @@ const Snd = (function () {
         const tax = body.querySelector('#tax');
         body.querySelectorAll('[data-law]').forEach(el => el.addEventListener('change', () => { c.policies[el.dataset.law] = el.checked; state.dbDirty = true; sfx('click'); }));
         tax.addEventListener('input', () => { c.tax = Number(tax.value); body.querySelector('#tax-val').textContent = c.tax + '%'; state.dbDirty = true; });
+        body.querySelectorAll('input.bud').forEach(el => { el.addEventListener('input', () => { body.querySelector(`#bud-${el.dataset.area}-v`).textContent = el.value + '%'; }); el.addEventListener('change', () => { c.setBudget(el.dataset.area, Number(el.value)); state.dbDirty = true; }); });
         body.querySelector('#loan-btn').addEventListener('click', () => { const r = c.takeLoan(); if (!r.ok) toast(r.reason, 'warn'); else sfx('money'); state.dbDirty = true; renderPanel(); });
       }
     };
