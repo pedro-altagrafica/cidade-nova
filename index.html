@@ -614,9 +614,13 @@ const Sim = (function () {
     { id: 'm7', title: 'Ponte', desc: 'Construa uma ponte: desenhe uma rua sobre a água.', reward: 4500, check: c => ({ cur: c.stats.bridges, goal: 1, unit: 'ponte' }) },
     { id: 'm8', title: 'Cidade', desc: 'Chegue a 1.500 habitantes com felicidade de 55% ou mais.', reward: 9000, check: c => ({ cur: c.stats.pop, goal: 1500, unit: 'habitantes', ok: c.stats.pop >= 1500 && c.stats.happy >= 55, hint: 'felicidade ≥ 55%' }) },
     { id: 'm9', title: 'Transporte público', desc: 'Construa 3 pontos de ônibus.', reward: 7500, check: c => ({ cur: cnt(c, 'bus'), goal: 3, unit: 'pontos' }) },
+    { id: 'm9b', title: 'Linha de ônibus', desc: 'Desenhe uma linha de ônibus com 3 pontos ou mais (Serviços → 🚏 Linha de ônibus).', reward: 6000, check: c => ({ cur: Math.max(0, ...(c.lines || []).filter(l => l.mode !== 'metro').map(l => l.stops.length)), goal: 3, unit: 'pontos na linha' }) },
+    { id: 'm9c', title: 'Descanso eterno', desc: 'Construa um cemitério (libera com 400 moradores).', reward: 5000, check: c => ({ cur: cnt(c, 'cemetery'), goal: 1, unit: 'cemitério' }) },
     { id: 'm10', title: 'Ar limpo', desc: 'Chegue a 2.000 habitantes com poluição média abaixo de 8%.', reward: 12000, check: c => ({ cur: c.stats.pop, goal: 2000, unit: 'habitantes', ok: c.stats.pop >= 2000 && c.stats.pollutionAvg < 0.08, hint: 'poluição média < 8%' }) },
     { id: 'm11', title: 'Universidade', desc: 'Construa uma universidade.', reward: 15000, check: c => ({ cur: cnt(c, 'university'), goal: 1, unit: 'universidade' }) },
+    { id: 'm11b', title: 'Centro empresarial', desc: 'Tenha 10 prédios de escritórios (zona 🏢 Escritórios; precisa de gente com estudo).', reward: 15000, check: c => ({ cur: c.buildings.filter(b => b.office && !(b.cons > 0)).length, goal: 10, unit: 'escritórios' }) },
     { id: 'm12', title: 'Cidade grande', desc: 'Chegue a 4.000 habitantes.', reward: 24000, check: c => ({ cur: c.stats.pop, goal: 4000, unit: 'habitantes' }) },
+    { id: 'm12b', title: 'Linha de metrô', desc: 'Ligue 2 estações de metrô com uma linha (Serviços → 🚇 Linha de metrô).', reward: 20000, check: c => ({ cur: (c.lines || []).some(l => l.mode === 'metro') ? 1 : 0, goal: 1, unit: 'linha' }) },
     { id: 'm13', title: 'Alta tecnologia', desc: 'Tenha 3 indústrias de alta tecnologia (nível 3).', reward: 24000, check: c => ({ cur: c.stats.levels.I[2], goal: 3, unit: 'indústrias' }) },
     { id: 'm14', title: 'Metrópole', desc: 'Chegue a 8.000 habitantes.', reward: 45000, check: c => ({ cur: c.stats.pop, goal: 8000, unit: 'habitantes' }) },
     { id: 'm15', title: 'Megalópole', desc: 'Chegue a 15.000 habitantes.', reward: 90000, check: c => ({ cur: c.stats.pop, goal: 15000, unit: 'habitantes' }) },
@@ -633,6 +637,9 @@ const Sim = (function () {
     { id: 'a_hills', title: 'Alpinista', desc: 'Construiu no patamar mais alto do relevo.', check: c => c.buildings.some(b => b.h >= 2) },
     { id: 'a_stadium', title: 'Dia de jogo', desc: 'Construiu o estádio.', check: c => cnt(c, 'stadium') > 0 },
     { id: 'a_metro', title: 'Subterrâneo', desc: 'Inaugurou uma estação de metrô.', check: c => cnt(c, 'metro') > 0 },
+    { id: 'a_lines', title: 'Rodoviário', desc: 'Criou 3 linhas de ônibus.', check: c => (c.lines || []).filter(l => l.mode !== 'metro').length >= 3 },
+    { id: 'a_tower', title: 'Executivo', desc: 'Uma torre corporativa (escritório nível 3) na cidade.', check: c => c.buildings.some(b => b.office && b.level === 3) },
+    { id: 'a_old', title: 'Vida longa', desc: 'Moradores vivendo 80 anos ou mais.', check: c => (c.stats.lifeExp || 0) >= 80 },
     { id: 'a_hand', title: 'Arquiteto', desc: 'Colocou 15 prédios à mão.', check: c => c.counters.hand >= 15 },
   ];
 
@@ -1973,7 +1980,7 @@ const Sim = (function () {
         terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), oneway: enc(this.oneway), rbt: enc(this.rbt), flood: enc(this.flood), aging: { e: this.elderly, w: this.deadWait, c: this.deathCarry, g: this.graveUse }, road: enc(this.road), owned: enc(this.owned),
         buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0, b.office ? 1 : 0]),
         milestones: this.milestones.slice(), loans: this.loans.map(l => ({ ...l })), demand: { ...this.demand },
-        flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, lines: this.lines || [], lineSeq: this.lineSeq || 0, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
+        flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, missionId: (MISSIONS[this.missionIdx] || {}).id || null, lines: this.lines || [], lineSeq: this.lineSeq || 0, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
         log: this.log.slice(-40), view: view || null, savedAt: Date.now(),
       };
     }
@@ -2003,7 +2010,8 @@ const Sim = (function () {
       c._groups = null; c._grpDirty = true;     // os conjuntos são recalculados com os prédios já carregados
       c.milestones = data.milestones || []; c.loans = data.loans || []; c.demand = data.demand || c.demand;
       c.citsSave = Array.isArray(data.cits) ? data.cits : null; c.flags = Object.assign(c.flags, data.flags || {}); c.policies = data.policies || {}; c.hoods = data.hoods && typeof data.hoods === 'object' ? data.hoods : {}; c.budget = data.budget && typeof data.budget === 'object' ? data.budget : {}; c.lines = Array.isArray(data.lines) ? data.lines : []; c.lineSeq = data.lineSeq || c.lines.length; c.requests = Array.isArray(data.requests) ? data.requests : []; c.hoodJoy = Array.isArray(data.hoodJoy) ? data.hoodJoy : []; c.history = data.history || [];
-      c.missionIdx = data.missionIdx || 0; c.achievements = data.achievements || []; c.counters = Object.assign(c.counters, data.counters || {});
+      c.missionIdx = data.missionIdx || 0;
+      { const OLD = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12', 'm13', 'm14', 'm15'], id = data.missionId || OLD[c.missionIdx], k = id ? MISSIONS.findIndex(m => m.id === id) : -1; c.missionIdx = k >= 0 ? k : data.missionId ? c.missionIdx : c.missionIdx >= OLD.length ? MISSIONS.length : c.missionIdx; } c.achievements = data.achievements || []; c.counters = Object.assign(c.counters, data.counters || {});
       c.log = data.log || [];
       if (Array.isArray(data.curves)) for (const r of data.curves) { c.curves.set(r[0], { ax: r[1], az: r[2], bx: r[3], bz: r[4], shape: r[5] ? 'diag' : 'curve', sx: !!r[6] }); if (r[0] >= c.nextCurve) c.nextCurve = r[0] + 1; }
       if (Array.isArray(data.curveTiles)) for (let k = 0; k + 1 < data.curveTiles.length; k += 2) { const i = data.curveTiles[k], id = data.curveTiles[k + 1]; if (i >= 0 && i < N && c.curves.has(id) && c.road[i]) c.curveOf[i] = id; }
@@ -5990,7 +5998,7 @@ const R3 = (function () {
           const k0 = (n * Math.max(1, Math.floor(rs.length / Math.max(1, ln.buses)))) % rs.length;
           const route = a => { const cur = a.path[a.path.length - 1]; busAlight(a, cur); a.wait = 2.2; a.state = 'wait'; const r2 = lineStopsR(ln); if (r2.length < 2 || !(city.lines || []).some(q => q.id === ln.id)) return null; a.lineStops = r2; a.li = ((a.li || 0) + 1) % r2.length; return carPath(cur, r2[a.li]) || carPath(cur, r2[(a.li + 1) % r2.length]); };
           const p = carPath(rs[k0], rs[(k0 + 1) % rs.length]);
-          if (p) { const a = addAgent('bus', p, { loop: route }); if (a) { a.lineId = ln.id; a.li = (k0 + 1) % rs.length; a.lineStops = rs; a.lineCol = ln.color; } }
+          if (p) { const a = addAgent('bus', p, { loop: route, color: new THREE.Color(ln.color) }); if (a) { a.lineId = ln.id; a.li = (k0 + 1) % rs.length; a.lineStops = rs; a.lineCol = ln.color; } }
         }
       }
     } else {
@@ -8052,7 +8060,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":67,"date":"2026-11-28","notes":["Gráficos no Orçamento: população, saldo do mês, caixa, felicidade, desemprego, trânsito, poluição e crime, com mínimo e máximo, para ver 1, 5 ou 20 anos.","Escritórios agora sobem mais rápido para prédios e torres corporativas de vidro.","Carro funerário: quando alguém falece, ele sai do cemitério até uma casa e volta.","Correção: escritório podia travar o desenho da cidade em alguns casos.","🏢 Nova zona de Escritórios (em Zonas, libera com 600 moradores): muitos empregos limpos, sem poluição nem caminhões, e rendem bem. Mas só crescem com moradores estudados: escola e universidade perto das casas. A barra E no canto mostra a procura."]};
+  const APP_VERSION = {"v":68,"date":"2026-11-28","notes":["Novas missões no caminho: Linha de ônibus, Descanso eterno (cemitério), Centro empresarial (10 escritórios) e Linha de metrô. Seu progresso nas missões antigas continua de onde estava.","Novas conquistas: Rodoviário (3 linhas), Executivo (torre corporativa) e Vida longa (80 anos).","Ônibus de linha andam na cor da linha.","Gráficos no Orçamento: população, saldo do mês, caixa, felicidade, desemprego, trânsito, poluição e crime, com mínimo e máximo, para ver 1, 5 ou 20 anos.","Escritórios agora sobem mais rápido para prédios e torres corporativas de vidro."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
