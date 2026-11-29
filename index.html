@@ -422,11 +422,11 @@ const Sim = (function () {
     solar:    { name: 'Usina solar',       cost: 2600,  upkeep: 90,  size: 2, cat: 'energy',   power: 170, radius: 20, unlock: 1200, desc: 'Energia limpa, sem poluição. Ocupa espaço.' },
     water:    { name: "Caixa d'água",      cost: 1200,  upkeep: 50,  size: 1, cat: 'energy',   water: 150, radius: 16, unlock: 0,    desc: 'Abastece os prédios num raio de 16 quadras.' },
     // serviços
-    police:   { name: 'Polícia',           cost: 1200,  upkeep: 100, size: 1, cat: 'services', cov: 'police',     radius: 9,  needRoad: true, unlock: 150,  desc: 'Reduz a criminalidade e deixa moradores e lojas mais seguros.' },
-    fire:     { name: 'Bombeiros',         cost: 1200,  upkeep: 100, size: 1, cat: 'services', cov: 'fire',       radius: 9,  needRoad: true, unlock: 150,  desc: 'Evita e apaga incêndios. Essencial perto da indústria.' },
+    police:   { name: 'Polícia',           cost: 1200,  upkeep: 100, size: 1, cat: 'services', cov: 'police',     radius: 9,  needRoad: true, unlock: 50,  desc: 'Reduz a criminalidade e deixa moradores e lojas mais seguros.' },
+    fire:     { name: 'Bombeiros',         cost: 1200,  upkeep: 100, size: 1, cat: 'services', cov: 'fire',       radius: 9,  needRoad: true, unlock: 50,  desc: 'Evita e apaga incêndios. Essencial perto da indústria.' },
     school:   { name: 'Escola',            cost: 2200,  upkeep: 180, size: 2, cat: 'services', cov: 'school',     radius: 11, needRoad: true, unlock: 400,  desc: 'Educação: moradores mais felizes e prédios que evoluem.' },
     hospital: { name: 'Hospital',          cost: 3200,  upkeep: 260, size: 2, cat: 'services', cov: 'hospital',   radius: 12, needRoad: true, unlock: 1000, desc: 'Saúde para toda a região.' },
-    university:{ name: 'Universidade',     cost: 5000,  upkeep: 350, size: 2, cat: 'services', cov: 'university', radius: 16, needRoad: true, unlock: 2500, desc: 'Libera torres comerciais e indústria de alta tecnologia.' },
+    university:{ name: 'Universidade',     cost: 5000,  upkeep: 350, size: 2, cat: 'services', cov: 'university', radius: 16, needRoad: true, unlock: 2000, desc: 'Libera torres comerciais e indústria de alta tecnologia.' },
     bus:      { name: 'Ponto de ônibus',   cost: 400,   upkeep: 30,  size: 1, cat: 'services', cov: 'bus',        radius: 7,  needRoad: true, unlock: 300,  desc: 'Tira carros das ruas num raio de 7 quadras.' },
     metro:    { name: 'Estação de metrô',  cost: 6000,  upkeep: 400, size: 2, cat: 'services', cov: 'metro',      radius: 12, needRoad: true, unlock: 3000, desc: 'Reduz muito o trânsito e valoriza a região.' },
     landfill: { name: 'Aterro sanitário',  cost: 1800,  upkeep: 120, size: 2, cat: 'services', cov: 'garbage',    radius: 14, pollution: 0.6, pollRadius: 5, needRoad: true, unlock: 400, desc: 'Recolhe o lixo, mas polui os vizinhos.' },
@@ -515,26 +515,26 @@ const Sim = (function () {
   ];
   const SCENARIOS = {
     map: { padrao: 'Padrão', ilhas: 'Ilhas', montanha: 'Montanhas', planicie: 'Planície' },
-    diff: { facil: { name: 'Fácil', money: 40000 }, normal: { name: 'Normal', money: 25000 }, dificil: { name: 'Difícil', money: 12000 } },
+    diff: { facil: { name: 'Fácil', money: 40000 }, normal: { name: 'Normal', money: 18000 }, dificil: { name: 'Difícil', money: 9000 } },
   };
 
   const cnt = (c, k) => c.buildings.reduce((a, b) => a + (b.kind === k ? 1 : 0), 0);
   const MISSIONS = [
-    { id: 'm1', title: 'Primeiros moradores', desc: 'Chegue a 50 habitantes.', reward: 500, check: c => ({ cur: c.stats.pop, goal: 50, unit: 'habitantes' }) },
-    { id: 'm2', title: 'Ordem e segurança', desc: 'Construa uma delegacia de polícia e um quartel de bombeiros.', reward: 1000, check: c => ({ cur: (cnt(c, 'police') ? 1 : 0) + (cnt(c, 'fire') ? 1 : 0), goal: 2, unit: 'de 2' }) },
-    { id: 'm3', title: 'Cidade pequena', desc: 'Chegue a 500 habitantes.', reward: 1500, check: c => ({ cur: c.stats.pop, goal: 500, unit: 'habitantes' }) },
-    { id: 'm4', title: 'Hora da escola', desc: 'Construa uma escola e alcance 30% de educação.', reward: 1500, check: c => ({ cur: Math.round(c.stats.education * 100), goal: 30, unit: '% de educação', ok: cnt(c, 'school') > 0 && c.stats.education >= 0.3 }) },
-    { id: 'm5', title: 'Pé na estrada', desc: 'Construa 10 quadras de avenida.', reward: 1000, check: c => ({ cur: c.stats.avenues, goal: 10, unit: 'quadras' }) },
-    { id: 'm6', title: 'Mais terra', desc: 'Compre um terreno novo (categoria Terreno).', reward: 2000, check: c => ({ cur: c.counters.parcels, goal: 1, unit: 'terreno' }) },
-    { id: 'm7', title: 'Ponte', desc: 'Construa uma ponte: desenhe uma rua sobre a água.', reward: 1500, check: c => ({ cur: c.stats.bridges, goal: 1, unit: 'ponte' }) },
-    { id: 'm8', title: 'Cidade', desc: 'Chegue a 1.500 habitantes com felicidade de 55% ou mais.', reward: 3000, check: c => ({ cur: c.stats.pop, goal: 1500, unit: 'habitantes', ok: c.stats.pop >= 1500 && c.stats.happy >= 55, hint: 'felicidade ≥ 55%' }) },
-    { id: 'm9', title: 'Transporte público', desc: 'Construa 3 pontos de ônibus.', reward: 2500, check: c => ({ cur: cnt(c, 'bus'), goal: 3, unit: 'pontos' }) },
-    { id: 'm10', title: 'Ar limpo', desc: 'Chegue a 2.000 habitantes com poluição média abaixo de 8%.', reward: 4000, check: c => ({ cur: c.stats.pop, goal: 2000, unit: 'habitantes', ok: c.stats.pop >= 2000 && c.stats.pollutionAvg < 0.08, hint: 'poluição média < 8%' }) },
-    { id: 'm11', title: 'Universidade', desc: 'Construa uma universidade.', reward: 5000, check: c => ({ cur: cnt(c, 'university'), goal: 1, unit: 'universidade' }) },
-    { id: 'm12', title: 'Cidade grande', desc: 'Chegue a 4.000 habitantes.', reward: 8000, check: c => ({ cur: c.stats.pop, goal: 4000, unit: 'habitantes' }) },
-    { id: 'm13', title: 'Alta tecnologia', desc: 'Tenha 3 indústrias de alta tecnologia (nível 3).', reward: 8000, check: c => ({ cur: c.stats.levels.I[2], goal: 3, unit: 'indústrias' }) },
-    { id: 'm14', title: 'Metrópole', desc: 'Chegue a 8.000 habitantes.', reward: 15000, check: c => ({ cur: c.stats.pop, goal: 8000, unit: 'habitantes' }) },
-    { id: 'm15', title: 'Megalópole', desc: 'Chegue a 15.000 habitantes.', reward: 30000, check: c => ({ cur: c.stats.pop, goal: 15000, unit: 'habitantes' }) },
+    { id: 'm1', title: 'Primeiros moradores', desc: 'Chegue a 50 habitantes.', reward: 1500, check: c => ({ cur: c.stats.pop, goal: 50, unit: 'habitantes' }) },
+    { id: 'm2', title: 'Ordem e segurança', desc: 'Construa uma delegacia de polícia e um quartel de bombeiros.', reward: 3000, check: c => ({ cur: (cnt(c, 'police') ? 1 : 0) + (cnt(c, 'fire') ? 1 : 0), goal: 2, unit: 'de 2' }) },
+    { id: 'm3', title: 'Cidade pequena', desc: 'Chegue a 500 habitantes.', reward: 4500, check: c => ({ cur: c.stats.pop, goal: 500, unit: 'habitantes' }) },
+    { id: 'm4', title: 'Hora da escola', desc: 'Construa uma escola e alcance 30% de educação.', reward: 4500, check: c => ({ cur: Math.round(c.stats.education * 100), goal: 30, unit: '% de educação', ok: cnt(c, 'school') > 0 && c.stats.education >= 0.3 }) },
+    { id: 'm5', title: 'Pé na estrada', desc: 'Construa 10 quadras de avenida.', reward: 3000, check: c => ({ cur: c.stats.avenues, goal: 10, unit: 'quadras' }) },
+    { id: 'm6', title: 'Mais terra', desc: 'Compre um terreno novo (categoria Terreno).', reward: 6000, check: c => ({ cur: c.counters.parcels, goal: 1, unit: 'terreno' }) },
+    { id: 'm7', title: 'Ponte', desc: 'Construa uma ponte: desenhe uma rua sobre a água.', reward: 4500, check: c => ({ cur: c.stats.bridges, goal: 1, unit: 'ponte' }) },
+    { id: 'm8', title: 'Cidade', desc: 'Chegue a 1.500 habitantes com felicidade de 55% ou mais.', reward: 9000, check: c => ({ cur: c.stats.pop, goal: 1500, unit: 'habitantes', ok: c.stats.pop >= 1500 && c.stats.happy >= 55, hint: 'felicidade ≥ 55%' }) },
+    { id: 'm9', title: 'Transporte público', desc: 'Construa 3 pontos de ônibus.', reward: 7500, check: c => ({ cur: cnt(c, 'bus'), goal: 3, unit: 'pontos' }) },
+    { id: 'm10', title: 'Ar limpo', desc: 'Chegue a 2.000 habitantes com poluição média abaixo de 8%.', reward: 12000, check: c => ({ cur: c.stats.pop, goal: 2000, unit: 'habitantes', ok: c.stats.pop >= 2000 && c.stats.pollutionAvg < 0.08, hint: 'poluição média < 8%' }) },
+    { id: 'm11', title: 'Universidade', desc: 'Construa uma universidade.', reward: 15000, check: c => ({ cur: cnt(c, 'university'), goal: 1, unit: 'universidade' }) },
+    { id: 'm12', title: 'Cidade grande', desc: 'Chegue a 4.000 habitantes.', reward: 24000, check: c => ({ cur: c.stats.pop, goal: 4000, unit: 'habitantes' }) },
+    { id: 'm13', title: 'Alta tecnologia', desc: 'Tenha 3 indústrias de alta tecnologia (nível 3).', reward: 24000, check: c => ({ cur: c.stats.levels.I[2], goal: 3, unit: 'indústrias' }) },
+    { id: 'm14', title: 'Metrópole', desc: 'Chegue a 8.000 habitantes.', reward: 45000, check: c => ({ cur: c.stats.pop, goal: 8000, unit: 'habitantes' }) },
+    { id: 'm15', title: 'Megalópole', desc: 'Chegue a 15.000 habitantes.', reward: 90000, check: c => ({ cur: c.stats.pop, goal: 15000, unit: 'habitantes' }) },
   ];
   const ACHIEVEMENTS = [
     { id: 'a_bridge', title: 'Engenheiro', desc: 'Construiu a primeira ponte.', check: c => c.stats.bridges > 0 },
@@ -1235,6 +1235,8 @@ const Sim = (function () {
         add('Universidade', cv('university') * 6); add('Parques', cv('park') * 12); add('Estádio', cv('stadium') * 8); add('Ônibus', cv('bus') * 3); add('Metrô', cv('metro') * 6);
         add('Poluição', -pol * 35); add('Impostos', taxF); add('Desemprego', -s.unemp * 20); add('Trânsito', -traf * 16); add('Criminalidade', -crime * 12); add('Lixo', garbage * 10);
         if (this.waterDist[i] <= 2) add('Vista para a água', 5);
+        if (s.pop >= 500 && this.isUnlocked('school') && cv('school') < 0.05) add('Sem escola por perto', -7);
+        if (s.pop >= 1200 && this.isUnlocked('hospital') && cv('hospital') < 0.05) add('Sem hospital por perto', -7);
         if (this.policies.green) add('Bairros verdes', 4);
         if (this.policies.culture) add('Agenda cultural', 2);
         for (const a of this.buildings) if (a.kind === 'airport' && !(a.cons > 0)) { const d = Math.hypot(b.x - (a.x + 2), b.z - (a.z + 2)); if (d < 9) add('Barulho do aeroporto', -Math.min(12, (9 - d) * 2)); }
@@ -1284,13 +1286,17 @@ const Sim = (function () {
       //     aparecem prédios médios, e torres só em cidade grande, no meio de bairros já densos ---
       const dn = { R: { n: [0, 0, 0], free: 0 }, C: { n: [0, 0, 0], free: 0 }, I: { n: [0, 0, 0], free: 0 } };
       for (const b of this.buildings) if (dn[b.kind]) dn[b.kind].n[b.level - 1]++;
-      for (let i = 0; i < this.N; i++) { const zv = this.zone[i]; if (zv && this.bld[i] < 0 && this.roadNear[i] && this.powerCov[i] && this.waterCov[i]) dn[zv === Z.R ? 'R' : zv === Z.C ? 'C' : 'I'].free++; }
+      let noServ = 0;
+      for (let i = 0; i < this.N; i++) { const zv = this.zone[i]; if (zv && this.bld[i] < 0 && this.roadNear[i]) { if (this.powerCov[i] && this.waterCov[i]) dn[zv === Z.R ? 'R' : zv === Z.C ? 'C' : 'I'].free++; else noServ++; } }
+      s.free = { R: dn.R.free, C: dn.C.free, I: dn.I.free }; s.noServ = noServ;
+      s.block = this.growthBlock();
       let upLeft = (this.month % 3 === 0 ? 1 : 0) + Math.floor(s.pop / 5000);
       const mayEvolve = b => {
         const d = dn[b.kind], tot = d.n[0] + d.n[1] + d.n[2], to = b.level + 1;
         if (upLeft <= 0 || tot < 6) return false;
         if (s.pop < (to === 2 ? 450 : 2600)) return false;                               // porte da cidade
         if (this.demand[b.kind] < (to === 2 ? 0.2 : 0.28)) return false;                  // procura forte de verdade
+        if (b.kind === 'R' && this.cov.school[this.idx(b.x, b.z)] < 0.15) return false;     // família só sobe de prédio com escola por perto
         if (d.free > Math.max(1, tot * 0.06)) return false;                               // ainda há lote vazio: constrói casa antes
         const share = to === 2 ? clamp((s.pop - 450) / 5000, 0.06, 0.55) : clamp((s.pop - 2600) / 14000, 0.03, 0.28);
         if ((to === 2 ? d.n[1] + d.n[2] : d.n[2]) >= Math.ceil(tot * share)) return false; // pirâmide: poucas torres, alguns prédios, muitas casas
@@ -1405,7 +1411,7 @@ const Sim = (function () {
           }
         } else if (!b.abandoned && b.cons === 0) {
           // incêndios só começam quando os bombeiros já podem ser construídos
-          const ramp = clamp((this.maxPop - DEFS.fire.unlock) / 300, 0, 1);
+          const ramp = clamp((this.maxPop - Math.max(150, DEFS.fire.unlock)) / 300, 0, 1);
           const risk = ramp * (b.kind === 'I' ? 0.003 : b.kind === 'C' ? 0.0011 : 0.0009) * (1 - fc * 0.9) * (b.level > 1 ? 1.2 : 1) * (this.policies.smoke ? 0.5 : 1);
           if (Math.random() < risk) {
             b.burning = true; b.fireMonths = 0; this.counters.fires++;
@@ -1516,7 +1522,7 @@ const Sim = (function () {
       for (const b of this.buildings) {
         const d = DEFS[b.kind]; if (!d || !d.upkeep) continue;
         const g = this.groupOf(b);
-        expBy[d.name] = (expBy[d.name] || 0) + Math.round(d.upkeep * (g ? comboBonus(g.n).up : 1));
+        expBy[d.name] = (expBy[d.name] || 0) + Math.round(d.upkeep * (g ? comboBonus(g.n).up : 1) * ({ facil: 0.85, normal: 1.25, dificil: 1.6 }[this.scenario && this.scenario.diff] || 1.25));
       }
       let law = 0; for (const k in POLICIES) if (this.policies[k]) law += this.policyCost(k);
       if (law) expBy['Leis municipais'] = Math.round(law);
@@ -1549,7 +1555,7 @@ const Sim = (function () {
         const d = DEFS[kind];
         if (d.unlock && this.maxPop >= d.unlock && !this.milestones.includes('u' + kind)) { this.milestones.push('u' + kind); unlocked.push(d.name); }
       }
-      if (unlocked.length) this.event(`Liberado para construção: ${unlocked.join(', ')}.`, 'info');
+      if (unlocked.length) this.event(`🔓 Liberado para construção: ${unlocked.join(', ')}.`, 'good');
       // faltas de energia/água: um aviso quando começam (o HUD mostra enquanto durar), nada repetido
       if (s.powerShort) { if (!this.flags.powerOut) { this.flags.powerOut = true; this.event('Energia insuficiente: construa mais usinas. A cidade parou de crescer.', 'warn'); } }
       else this.flags.powerOut = false;
@@ -1586,6 +1592,20 @@ const Sim = (function () {
       }
     }
 
+    // o que está segurando o crescimento agora, com o que fazer (categoria e ferramenta)
+    growthBlock() {
+      const s = this.stats, f = s.free || { R: 9, C: 9, I: 9 }, d = this.demand;
+      if (!s.hasR) return null;
+      if (s.powerShort) return { ic: '⚡', t: 'Falta energia', d: 'Sem energia as obras novas não terminam e prédios podem ser abandonados. Construa mais uma usina (eólica ou solar).', cat: 'energy', tool: 'wind' };
+      if (s.waterShort) return { ic: '💧', t: 'Falta água', d: 'A água não dá para todo mundo. Construa mais uma caixa d\'água.', cat: 'energy', tool: 'water' };
+      if ((s.noServ || 0) > 6) return { ic: '🔌', t: 'Lotes sem energia ou água', d: 'Tem área zoneada fora do alcance da energia ou da água. Ponha uma usina ou caixa d\'água mais perto (use o mapa de energia em Mapas).', cat: 'energy', tool: 'water' };
+      if (d.R > 0.2 && f.R < 2) return { ic: '🏠', t: 'Faltam lotes de casas', d: 'Tem gente querendo morar na cidade, mas não sobrou lote de casa. Zoneie mais casas perto de uma rua.', cat: 'zones', tool: 'zoneR' };
+      if (s.unemp > 0.15) { const ind = d.I >= d.C; return { ic: '💼', t: 'Desemprego alto', d: `${Math.round(s.unemp * 100)}% dos moradores estão sem trabalho. Zoneie ${ind ? 'indústria (longe das casas)' : 'lojas'} para criar empregos.`, cat: 'zones', tool: ind ? 'zoneI' : 'zoneC' }; }
+      if (d.C > 0.25 && f.C < 2) return { ic: '🏪', t: 'Faltam lojas', d: 'Os moradores querem comprar perto de casa. Zoneie mais lojas.', cat: 'zones', tool: 'zoneC' };
+      if (d.I > 0.25 && f.I < 2) return { ic: '🏭', t: 'Falta indústria', d: 'Há procura por fábricas e galpões. Zoneie indústria longe das casas.', cat: 'zones', tool: 'zoneI' };
+      if (s.pop >= 450 && this.isUnlocked('school') && !this.buildings.some(b => b.kind === 'school')) return { ic: '🏫', t: 'Falta escola', d: 'Sem escola as famílias ficam infelizes e as casas não viram prédios. Construa uma escola perto das casas.', cat: 'services', tool: 'school' };
+      return null;
+    }
     missionStatus() {
       const m = MISSIONS[this.missionIdx]; if (!m) return null;
       const r = m.check(this);
@@ -7512,7 +7532,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":50,"date":"2026-11-28","notes":["Pedestres andam menos em bando: cada um escolhe entre os vários lugares perto (não todos o mesmo), o mesmo prédio solta gente aos poucos, menos duplas grudadas e cada um com seu passo e seu lado da calçada.","Mais gente aproveitando a cidade: fora do horário de pico a maioria sai para passear (parques, praças, orla em dia de sol, atrações e universidade), fica mais tempo e emenda outras atividades no lugar; na chuva vão mais às lojas.","Noites mais claras: céu, luz ambiente, lua e água mais iluminados (continua com cara de noite).","Moradores mais espertos: cada um tem um gosto (praia, parques, compras, cultura, esporte ou sair à noite) e vontades de passear e de fazer compras que crescem com o tempo; escolhem lugares perto de casa, almoçam perto do trabalho, fogem do parque e da praia na chuva (e pegam carro, táxi ou ônibus), e quem gosta de noite sai mais tarde. O painel do morador mostra o gosto e as vontades."]};
+  const APP_VERSION = {"v":51,"date":"2026-11-28","notes":["Aviso \"por que a cidade não cresce\": quando falta energia, água, lote de casa, emprego, loja, indústria ou escola, aparece no topo com o motivo; toque nele e depois em Resolver para ir direto à ferramenta certa. O conselheiro (Metas) mostra isso primeiro.","Mais desafio: no Normal começa com menos dinheiro e os serviços custam mais por mês; sem escola as famílias ficam infelizes e as casas não viram prédios; sem hospital (cidade maior) também pesa.","Missões sem trava: polícia e bombeiros liberam com 50 habitantes e a universidade com 2.000; prêmios das missões 3× maiores; e cada liberação nova aparece em destaque.","Pedestres andam menos em bando: cada um escolhe entre os vários lugares perto (não todos o mesmo), o mesmo prédio solta gente aos poucos, menos duplas grudadas e cada um com seu passo e seu lado da calçada."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -8180,7 +8200,7 @@ const Snd = (function () {
     const warn = $('#hud-warn');
     let w = '', wk = '';
     if (s.burning) { w = `🔥 ${s.burning} incêndio${s.burning > 1 ? 's' : ''}`; wk = 'fire'; }
-    else if (s.powerShort) { w = '⚡ Falta energia'; wk = 'issue'; } else if (s.waterShort) { w = '💧 Falta água'; wk = 'issue'; }
+    else if (s.block) { w = `${s.block.ic} ${s.block.t}`; wk = 'block'; }
     else if (c.money < 0) { w = '💸 Caixa negativo'; wk = 'budget'; } else if (s.congestion > 0.3) { w = '🚗 Trânsito pesado'; wk = 'issue'; }
     else if (s.issues && s.issues.length && s.issues[0].w >= 8) { w = `⚠️ ${s.issues[0].label}`; wk = 'issue'; }
     warn.textContent = w; warn.hidden = !w; warn.dataset.kind = wk;
@@ -8195,6 +8215,7 @@ const Snd = (function () {
     sfx('click');
     if (k === 'fire') { const b = c.buildings.find(b => b.burning); if (b) { if (state.explore) exitExplore(); R3.centerOn(b.x, b.z); openPanel('info', { x: b.x, z: b.z }); return; } }
     if (k === 'budget') { togglePanel('budget'); return; }
+    if (k === 'block') { const bl = c.stats.block; if (bl) { toast(bl.d, 'warn', 9000, { label: 'Resolver', fn: () => { if (state.explore) exitExplore(); closePanel(); selectCat(bl.cat); if (bl.tool) setTool(bl.tool); } }); return; } }
     togglePanel('missions');
   }
 
@@ -8410,6 +8431,8 @@ const Snd = (function () {
   // conselheiro: os maiores problemas da cidade e o que fazer com cada um
   function advisorHtml() {
     const s = state.city.stats, iss = s.issues || [];
+    const blk = s.block ? `<div class="issue"><div class="row"><span><b>${s.block.ic} A cidade não cresce: ${esc(s.block.t.toLowerCase())}</b></span><b class="bad">agora</b></div><p class="sub">${esc(s.block.d)}</p></div>` : '';
+    if (blk) return '<h4>Conselheiro</h4>' + blk + (iss.length ? '<p class="sub">Outros incômodos dos moradores:</p>' + iss.slice(0, 3).map(e => `<div class="row"><span>${esc(e.label)}</span><b class="${e.w >= 8 ? 'bad' : 'warn'}">${e.w >= 8 ? 'grave' : 'moderado'}</b></div>`).join('') : '');
     if (!s.hasR) return '<h4>Conselheiro</h4><div class="advisor-ok"><p class="sub">Zoneie casas ao lado de uma rua ligada à rodovia: a primeira família chega de caminhão. 🚚</p></div>';
     if (!iss.length) return '<h4>Conselheiro</h4><div class="advisor-ok"><b>Nenhum problema grande no momento. 👍</b><p class="sub">Continue crescendo: siga as metas e fique de olho nas notícias 📰.</p></div>';
     const mx = Math.max(12, iss[0].w);
