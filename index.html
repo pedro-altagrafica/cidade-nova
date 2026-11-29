@@ -5979,7 +5979,7 @@ const R3 = (function () {
     if (!c.lastG) c.lastG = []; if (c.gapT === undefined) c.gapT = 0;
     const pw = sigT - (pedWant.get(key) || -99) < 1.5;
     // próximo verde: quem tem mais fila, pesando quanto tempo já esperou (ninguém fica esquecido)
-    const next = () => { if (pw && c.cars >= 1) { c.ph = 3; c.cars = 0; } else { let nx = -1; for (let q = 1; q <= n; q++) { const k = (c.cur + q) % n; if (dem0(k) > 0 || dem(k) > 0) { nx = k; break; } } if (nx >= 0) c.cur = nx; c.ph = 0; c.cars++; } c.t0 = sigT; c.lastCar = sigT; };
+    const next = () => { if (pw && c.cars >= 1) { c.ph = 3; c.cars = 0; } else { let nx = -1; for (let q = 1; q <= n; q++) { const k = (c.cur + q) % n; if (dem0(k) > 0 || dem(k) > 0) { nx = k; break; } } if (nx >= 0) c.cur = nx; c.ph = 0; c.cars++; c.qOpen = dem(c.cur); } c.t0 = sigT; c.lastCar = sigT; };
     if (c.cur >= n) c.cur = 0;
     if (c.ph === 0) {
       const mine = dem(c.cur); let others = 0; for (let k = 0; k < n; k++) if (k !== c.cur) others += dem0(k);
@@ -5987,7 +5987,10 @@ const R3 = (function () {
       // fecha quando o lado verde fica 1 s sem ninguém chegando (antes fechava no primeiro instante vazio e passava 1 carro só);
       // fila longa (contando as quadras de trás) ganha mais tempo
       const longQ = dem(c.cur) >= 5;
-      if (el > 2.4 && (others > 0 || pw) && ((mine === 0 && sigT - c.lastCar > 0.6) || el > (others > mine && !longQ ? 7 : longQ ? 14 : 11))) { c.ph = 1; c.t0 = sigT; }
+      // verde mínimo cresce com a fila que estava esperando quando abriu (dá tempo de escoar), e o máximo é mais longo
+      if (c.qOpen === undefined || el < 0.05) c.qOpen = Math.max(c.qOpen === undefined ? 0 : 0, mine);
+      const minG = Math.min(12, Math.max(4, 2.5 + c.qOpen * 0.9)), maxG = others > mine * 2 && !longQ ? 10 : longQ ? 22 : 16;
+      if (el > minG && (others > 0 || pw) && ((mine === 0 && sigT - c.lastCar > 0.8) || el > maxG)) { c.ph = 1; c.t0 = sigT; }
     }
     else if (c.ph === 1) { if (el > 1.1) { c.ph = 2; c.t0 = sigT; } }
     else if (c.ph === 2) { if (el > 0.6) next(); }
@@ -7752,7 +7755,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":59,"date":"2026-11-28","notes":["Menos pedestres nas ruas: o número de pessoas andando ao mesmo tempo caiu cerca de um terço (e menos duplas), sem tirar a turma dos parques, da orla e dos moradores que você acompanha.","Semáforos mais espertos: o sinal agora enxerga a fila inteira (as quadras de trás também), então não fecha mais depois de passar 1 carro só quando o lado tem fila; só fecha depois de um instante sem ninguém chegando, e fila longa ganha verde mais comprido.","Bairros: cada região da cidade é um bairro com nome (dá para renomear). Toque num prédio ou rua e em \"Leis do bairro\": Bairro verde, Vida noturna, Vizinhança segura e Bairro histórico, cada um com seu efeito e custo, e o bairro fica contornado em laranja no mapa.","Indústria especializada por bairro: Agronegócio (silos), Madeireira (pilhas de toras), Petróleo (tanques, rende mais e polui mais) e Tecnologia (fábricas limpas de vidro e painéis, com 2.000 habitantes).","Terminal de carga (Serviços, com 1.200 habitantes): pátio de contêineres com trem e guindaste; indústrias por perto rendem 20% mais e menos caminhões passam pela cidade."]};
+  const APP_VERSION = {"v":60,"date":"2026-11-28","notes":["Semáforo com verde mais longo: quando abre, fica aberto o suficiente para escoar a fila que estava esperando (de 4 até 12 s, e até 22 s com fila longa).","Bem menos avisos na tela: no modo normal só aparecem conquistas, marcos, liberações e pedidos dos bairros; incêndios no máximo um aviso a cada 25 s (o chip 🔥 no topo mostra quantos há). O resto fica no 📰 Notícias, e o contador do jornal só conta o que importa. Em Menu dá para escolher mostrar tudo.","Menos pedestres nas ruas: o número de pessoas andando ao mesmo tempo caiu cerca de um terço (e menos duplas), sem tirar a turma dos parques, da orla e dos moradores que você acompanha.","Semáforos mais espertos: o sinal agora enxerga a fila inteira (as quadras de trás também), então não fecha mais depois de passar 1 carro só quando o lado tem fila; só fecha depois de um instante sem ninguém chegando, e fila longa ganha verde mais comprido.","Bairros: cada região da cidade é um bairro com nome (dá para renomear). Toque num prédio ou rua e em \"Leis do bairro\": Bairro verde, Vida noturna, Vizinhança segura e Bairro histórico, cada um com seu efeito e custo, e o bairro fica contornado em laranja no mapa."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -7805,24 +7808,28 @@ const Snd = (function () {
   function wantsToast(e, now) {
     const mode = state.settings.notify || 'important';
     if (e.pri === 'log') return false;
-    if (e.pri === 'urgent') return now - state.lastToastTextAt > 10000 || e.text !== state.lastToastText;
+    // incêndio e emergência: no máximo um aviso a cada 25 s (o chip 🔥 no topo já mostra quantos há)
+    if (e.pri === 'urgent') return now - (state.lastUrgentAt || -1e9) > 25000;
     if (mode === 'fires') return false;
-    if (mode === 'important' && e.kind === 'info') return false;
+    // no modo normal só aparece na tela o que é conquista ou pedido; o resto vai para o 📰 Notícias
+    const big = /^(🎯|🏆|🎉|🔓|📣|🙌)/.test(e.text);
+    if (mode === 'important' && !big) return false;
     if (state.pending || (state.panel && R3.isMobile)) return false; // não atrapalha quem está construindo
-    if (e.text === state.lastToastText && now - state.lastToastTextAt < 60000) return false;
-    return now - state.lastToastAt > (mode === 'all' ? 3000 : 6000);
+    const key = e.text.slice(0, 18);
+    if (key === state.lastToastKey && now - state.lastToastTextAt < 90000) return false;
+    return now - state.lastToastAt > (mode === 'all' ? 4000 : 12000);
   }
   function flushEvents() {
     const c = state.city; if (!c.events.length) return;
     const now = performance.now(); let shown = false;
     for (const e of c.events) {
-      state.unread++;
+      if (e.pri !== 'log' && (e.kind !== 'info' || /^(🎯|🏆|🎉|🔓|📣|🙌)/.test(e.text))) state.unread++;   // o contador do jornal só conta o que importa
       if (e.text.startsWith('🎯')) sfx('mission'); else if (e.text.startsWith('🏆')) sfx('achievement');
       else if (e.pri === 'urgent') sfx(e.text.includes('a caminho') ? 'siren' : 'fire');
       if (shown || !wantsToast(e, now)) continue;
       const action = (e.x !== undefined && e.x !== null) ? { label: 'Ver', fn: () => { if (state.explore) exitExplore(); R3.centerOn(e.x, e.z); openPanel('info', { x: e.x, z: e.z }); } } : null;
       toast(e.text, e.kind, e.pri === 'urgent' ? 6000 : e.kind === 'warn' ? 5000 : 3500, action);
-      state.lastToastText = e.text; state.lastToastTextAt = now; shown = true;
+      state.lastToastText = e.text; state.lastToastKey = e.text.slice(0, 18); state.lastToastTextAt = now; if (e.pri === 'urgent') state.lastUrgentAt = now; shown = true;
     }
     c.events.length = 0;
     updateNewsBadge();
@@ -8765,7 +8772,7 @@ const Snd = (function () {
       </div>
       <h4>Opções</h4>
       <label class="switch"><input type="checkbox" id="opt-confirm" ${st.confirmBuild !== false ? 'checked' : ''}><span>Confirmar antes de construir (dois toques)</span></label>
-      <label class="field">Avisos na tela<select id="opt-notify"><option value="important" ${(st.notify || 'important') === 'important' ? 'selected' : ''}>Só os importantes (incêndios, missões, faltas)</option><option value="all" ${st.notify === 'all' ? 'selected' : ''}>Todos</option><option value="fires" ${st.notify === 'fires' ? 'selected' : ''}>Só incêndios</option></select></label>
+      <label class="field">Avisos na tela<select id="opt-notify"><option value="important" ${(st.notify || 'important') === 'important' ? 'selected' : ''}>Só os importantes (conquistas, pedidos e incêndios)</option><option value="all" ${st.notify === 'all' ? 'selected' : ''}>Todos</option><option value="fires" ${st.notify === 'fires' ? 'selected' : ''}>Só incêndios</option></select></label>
       <p class="sub small">Tudo o que acontece fica guardado no 📰 Notícias, com um contador do que você ainda não viu.</p>
       <label class="switch"><input type="checkbox" id="opt-sfx" ${st.sfx ? 'checked' : ''}><span>Efeitos sonoros</span></label>
       <label class="switch"><input type="checkbox" id="opt-music" ${st.music ? 'checked' : ''}><span>Música e ambiente</span></label>
