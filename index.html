@@ -5353,6 +5353,23 @@ const R3 = (function () {
     if (from === to || from < 0 || to < 0) return null;
     return bfsTo(from, i => i === to, 9000);
   }
+  function bfsToK(from, isGoal, maxVisits, K) {
+    if (from < 0 || !city.road[from]) return null;
+    const prev = new Int32Array(N).fill(-2); prev[from] = -1;
+    const q = [from]; let qi = 0, visits = 0; const found = [];
+    while (qi < q.length && visits < (maxVisits || 6000) && found.length < K) {
+      const i = q[qi++]; visits++;
+      if (isGoal(i) && i !== from) found.push(i);
+      const x = i % W, z = (i / W) | 0;
+      const nb = [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, z > 0 ? i - W : -1, z < H - 1 ? i + W : -1];
+      for (const j of nb) { if (j < 0 || prev[j] !== -2 || !city.roadConn(i, j)) continue; prev[j] = i; q.push(j); }
+    }
+    if (!found.length) return null;
+    let u = Math.random() * found.reduce((a, _, k) => a + 1 / (k + 1), 0), pick = found[0];
+    for (let k = 0; k < found.length; k++) { u -= 1 / (k + 1); if (u <= 0) { pick = found[k]; break; } }
+    const path = []; let k = pick; while (k !== -1) { path.push(k); k = prev[k]; }
+    return path.reverse();
+  }
   function bfsTo(from, isGoal, maxVisits) {
     if (from < 0 || !city.road[from]) return null;
     const prev = new Int32Array(N).fill(-2); prev[from] = -1;
@@ -6377,9 +6394,9 @@ const R3 = (function () {
   function newPed(path, purpose, from, to, home) {
     const kid = purpose === 'school' || Math.random() < 0.13;
     const c = {
-      path, seg: 0, t: Math.random() * 0.3, speed: (kid ? 0.17 : 0.14) + Math.random() * 0.07, purpose, from, to, home,
+      path, seg: 0, t: Math.random() * 0.6, speed: (kid ? 0.16 : 0.12) + Math.random() * 0.1, purpose, from, to, home,
       shirt: new THREE.Color(rnd(PED_COLORS)), pants: new THREE.Color(rnd(PANTS)), skin: new THREE.Color(rnd(SKIN)), hair: new THREE.Color(rnd(HAIR)),
-      size: kid ? 0.6 + Math.random() * 0.12 : 0.92 + Math.random() * 0.2, kid, sleeves: Math.random() < 0.55, lat: 0.425 + Math.random() * 0.05, ph: Math.random() * 6,
+      size: kid ? 0.6 + Math.random() * 0.12 : 0.92 + Math.random() * 0.2, kid, sleeves: Math.random() < 0.55, lat: 0.415 + Math.random() * 0.065, ph: Math.random() * 6,
       bag: (purpose === 'school' || Math.random() < 0.3) ? new THREE.Color(rnd(BAGS)) : null,
       skirt: !kid && Math.random() < 0.24 ? new THREE.Color(rnd(PED_COLORS)) : null, longHair: Math.random() < 0.38, hat: Math.random() < 0.16 ? new THREE.Color(rnd(HATS)) : null,
       dog: !kid && (purpose === 'park' || purpose === 'visit' || purpose === 'home') && Math.random() < 0.22 ? new THREE.Color(rnd(DOGS)) : null,
@@ -6391,30 +6408,35 @@ const R3 = (function () {
     if (from) { const s0 = agentPose(c, pside(c), 0, false), d = s0 && s0 !== 'end' ? gateOf(from, s0.x, s0.z) : null; if (d) { c.mv = { x0: d.x + (d.ix || 0), z0: d.z + (d.iz || 0), y0: d.y, x1: s0.x, z1: s0.z, y1: s0.y + 0.045, k: 0, then: 'walk' }; c.state = 'move'; openDoor(from); } }
     return c;
   }
+  const outCool = new Map();
   function spawnPed(L) {
     if (!L.res.length) return;
     let r = rnd(L.res); for (let k = 0; k < 2; k++) { const o = rnd(L.res); if ((o.b.level || 1) * (o.b.w ? o.b.w * o.b.d : 1) > (r.b.level || 1) * (r.b.w ? r.b.w * r.b.d : 1)) r = o; }   // prédio grande tem mais gente saindo
+    { const big = (r.b.level || 1) * (r.b.w ? r.b.w * r.b.d : 1), last = outCool.get(r.b.id); if (last !== undefined && sigT - last < 6 / big) return; outCool.set(r.b.id, sigT); if (outCool.size > 800) outCool.clear(); }
     const morning = tod > 0.26 && tod < 0.42, evening = tod > 0.68 && tod < 0.82, night = nightK > 0.5;
     const dice = Math.random();
     let purpose;
     const unis = L.schools.filter(j => j.b.kind === 'university');
-    if (morning) purpose = dice < 0.14 && L.schools.length ? 'school' : dice < 0.26 && unis.length ? 'study' : dice < 0.74 ? 'work' : dice < 0.88 ? 'shop' : 'park';
-    else if (evening) purpose = dice < 0.5 ? 'home' : dice < 0.7 ? 'park' : dice < 0.84 && L.funs.length ? 'fun' : 'shop';
+    const wkend = dayN % 7 >= 5, rainy = weather.rain > 0.3;
+    if (morning && !wkend) purpose = dice < 0.14 && L.schools.length ? 'school' : dice < 0.3 && unis.length ? 'study' : dice < 0.66 ? 'work' : dice < 0.8 ? 'shop' : 'park';
+    else if (evening) purpose = dice < 0.4 ? 'home' : dice < 0.68 ? 'park' : dice < 0.82 && L.funs.length ? 'fun' : 'shop';
     else if (night) purpose = dice < 0.62 ? 'home' : 'shop';
-    else purpose = dice < 0.3 ? 'park' : dice < 0.42 && L.funs.length ? 'fun' : dice < 0.5 && unis.length ? 'study' : dice < 0.64 ? 'shop' : dice < 0.77 ? 'work' : dice < 0.9 ? 'visit' : 'home';
+    else purpose = dice < (wkend ? 0.5 : 0.4) ? 'park' : dice < 0.56 && L.funs.length ? 'fun' : dice < 0.66 && unis.length && !wkend ? 'study' : dice < 0.8 ? 'shop' : dice < 0.88 ? 'visit' : dice < 0.94 ? 'work' : 'home';
+    if (rainy && (purpose === 'park' || purpose === 'fun') && Math.random() < 0.7) purpose = 'shop';
     let path = null, from = r.b, to = null;
     const end = () => path[path.length - 1];
     // destino escolhido pelo tamanho (um complexo grande atrai mais gente), não só o mais perto
     const pickBig = list => { if (!list.length) return false; const wt = j => { const g = comboOf(j.b); return (j.b.size || 1) ** 2 * (g ? g.n : 1); }; let tot = 0; for (const j of list) tot += wt(j); for (let q = 0; q < 3; q++) { let u = Math.random() * tot, pk = list[0]; for (const j of list) { u -= wt(j); if (u <= 0) { pk = j; break; } } const p2 = pk.r === r.r ? null : bfsPath(r.r, pk.r); if (p2 && p2.length > 1 && p2.length <= 48) { path = p2; to = pk.b; return true; } } return false; };
     if (purpose === 'study') { if (!pickBig(unis)) purpose = 'work'; }
-    if (purpose === 'fun' && Math.random() < 0.6) pickBig(L.funs); else if (purpose === 'park' && Math.random() < 0.5) pickBig(L.parks);
+    if (purpose === 'fun' && Math.random() < 0.6) pickBig(L.funs);
+    else if (purpose === 'park') { const beach = L.parks.filter(j => j.b.kind === 'promenade'); if (beach.length && !weather.rain && nightK < 0.3 && Math.random() < (wkend ? 0.55 : 0.35)) pickBig(beach); else if (Math.random() < 0.5) pickBig(L.parks); }
     if (path) { }
-    else if (purpose === 'work') { path = bfsTo(r.r, i => L.jobTile[i], 4000); if (path) to = atTile(L.jobs, end()); }
+    else if (purpose === 'work') { path = bfsToK(r.r, i => L.jobTile[i], 4000, 6); if (path) to = atTile(L.jobs, end()); }
     else if (purpose === 'school') { path = bfsTo(r.r, i => L.schoolTile[i], 5000); if (path) to = atTile(L.schools, end()); }
     else if (purpose === 'fun') { path = bfsTo(r.r, i => L.funTile[i], 6000); if (path) to = atTile(L.funs, end()); }
-    else if (purpose === 'park') { if (L.parks.length) { path = bfsTo(r.r, i => L.parkTile[i], 3500); if (path) to = atTile(L.parks, end()); } }
-    else if (purpose === 'shop') { path = bfsTo(r.r, i => L.shopTile[i], 3000); if (path) to = atTile(L.shops, end()); }
-    else if (purpose === 'visit') { path = bfsTo(r.r, i => L.resTile[i], 1500); if (path) to = atTile(L.res, end()); }
+    else if (purpose === 'park') { if (L.parks.length) { path = bfsToK(r.r, i => L.parkTile[i], 3500, 4); if (path) to = atTile(L.parks, end()); } }
+    else if (purpose === 'shop') { path = bfsToK(r.r, i => L.shopTile[i], 3000, 6); if (path) to = atTile(L.shops, end()); }
+    else if (purpose === 'visit') { path = bfsToK(r.r, i => L.resTile[i], 1500, 8); if (path) to = atTile(L.res, end()); }
     else { // volta para casa: sai do trabalho, da escola ou das compras
       const src = L.jobs.length && Math.random() < 0.65 ? rnd(L.jobs) : L.shops.length ? rnd(L.shops) : null;
       if (src) { let d = null; for (let k = 0; k < 4 && !path; k++) { d = rnd(L.res); const p2 = d && d.r !== src.r ? bfsPath(src.r, d.r) : null; if (p2 && p2.length >= 6 && p2.length <= 42) path = p2; } if (path) { from = src.b; to = d.b; } else { path = bfsTo(src.r, i => L.resTile[i], 4000); if (path) { from = src.b; to = atTile(L.res, end()); } } }
@@ -6422,7 +6444,7 @@ const R3 = (function () {
     if (!path || path.length < 2) return;
     const c = pedGo(L, from, to, path, purpose, r);
     // 3 em cada 10 saem acompanhados: andam lado a lado, no mesmo passo
-    if (c && !c.ride && peds.length < 280 && Math.random() < 0.3) {
+    if (c && !c.ride && peds.length < 280 && Math.random() < (purpose === 'park' || purpose === 'fun' ? 0.3 : 0.12)) {
       const c2 = newPed(path, purpose, from, to, r); c2.speed = c.speed; c2.sg = c.sg; planCross(c2); c2.t = c.t; c2.seg = c.seg; c2.state = c.state;
       c2.lat = c.lat < 0.45 ? c.lat + 0.034 : c.lat - 0.034; if (c.mv) c2.mv = Object.assign({}, c.mv, { k: -0.12 }); else c2.mv = null;
       if (Math.random() < 0.4) { c2.kid = true; c2.size = 0.6 + Math.random() * 0.1; }
@@ -6459,7 +6481,7 @@ const R3 = (function () {
     campus: [[0.12, 0.92], [0.35, 0.95], [0.6, 0.92], [0.88, 0.94], [0.5, 0.96]],
   };
   function pickActivity(c, b) {
-    const k = b.kind, d = Math.random(), A = (kind, o) => Object.assign({ kind, t: 0, dur: 12 + Math.random() * 14, step: 0 }, o || {});
+    const k = b.kind, d = Math.random(), A = (kind, o) => Object.assign({ kind, t: 0, dur: 22 + Math.random() * 26, step: 0 }, o || {});
     { const ct = cartOf(b); if (ct && ct.open && Math.random() < (c.kid ? 0.35 : 0.2)) { const q = ct.queue++ % 4, ox = (q % 2 ? 1 : -1) * (0.03 + 0.05 * Math.floor(q / 2)); return A('watch', { sx: ct.lx + ox, sz: ct.lz + 0.11 + Math.random() * 0.03, fx: ct.lx, fz: ct.lz, dur: 5 + Math.random() * 6, buy: true }); } }
     const seat = () => { const list = BENCHES[k]; const s = list[Math.floor(Math.random() * list.length)]; const along = k !== 'plaza' || s[1] !== 0.5; const o = (Math.random() < 0.5 ? -0.055 : 0.055); return A('sit', { sx: s[0] + (along ? o : 0), sz: s[1] + (along ? 0 : o), dur: 14 + Math.random() * 18 }); };
     if (k === 'playground') {
@@ -6792,7 +6814,7 @@ const R3 = (function () {
         p = parkPose(c, dt, now); pose = p; pose.walk = !p.still && !p.run && !p.sit;
         if (c.act.t > c.act.dur && c.act.kind !== 'slide' || c.act.t > c.act.dur + 6) {
           // outra atividade ou hora de ir para casa
-          if (Math.random() < 0.35 && !(nightK > 0.6)) c.act = pickActivity(c, c.to);
+          if (Math.random() < (c.acts = (c.acts || 0) + 1, c.acts < 3 ? 0.6 : 0.25) && !(nightK > 0.6)) c.act = pickActivity(c, c.to);
           else { const r = roadIdxOf(c.to), pth = r >= 0 && c.home ? bfsPath(r, c.home.r) : null; if (pth && pth.length > 1) { c.path = pth; c.seg = 0; c.t = 0; c.purpose = 'home'; const here = { x: c.lx, z: c.lz, y: c.to.h * TH + 0.012 }; if (c.cit && c.cit.ent === c) { c.cit.goal = c.home.b; c.cit.why = WHY.home; } c.to = c.home.b; c.act = null; c.sg = sideOf(pth[0], pth[1], pth[0], here) || 1; planCross(c); const s0 = agentPose(c, pside(c), 0, false); if (s0 && s0 !== 'end') { c.mv = { x0: here.x, z0: here.z, y0: here.y, x1: s0.x, z1: s0.z, y1: s0.y + 0.045, k: 0, then: 'walk' }; c.state = 'move'; } else { peds.splice(k, 1); continue; } } else { peds.splice(k, 1); continue; } }
         }
       } else {
@@ -7490,7 +7512,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":49,"date":"2026-11-28","notes":["Noites mais claras: céu, luz ambiente, lua e água mais iluminados (continua com cara de noite).","Moradores mais espertos: cada um tem um gosto (praia, parques, compras, cultura, esporte ou sair à noite) e vontades de passear e de fazer compras que crescem com o tempo; escolhem lugares perto de casa, almoçam perto do trabalho, fogem do parque e da praia na chuva (e pegam carro, táxi ou ônibus), e quem gosta de noite sai mais tarde. O painel do morador mostra o gosto e as vontades.","Banho de mar: em dia de sol, parte de quem vai à orla entra na água para nadar, e as crianças pulam onda na beirinha.","Novas leis municipais: 🚲 Incentivo à bicicleta (bem mais ciclistas e 10% menos carros), ♻️ Coleta seletiva (o lixo incomoda a metade) e 🎭 Agenda cultural (shows com fogos à noite nas praças e na orla, +30% de turistas, +2 de felicidade)."]};
+  const APP_VERSION = {"v":50,"date":"2026-11-28","notes":["Pedestres andam menos em bando: cada um escolhe entre os vários lugares perto (não todos o mesmo), o mesmo prédio solta gente aos poucos, menos duplas grudadas e cada um com seu passo e seu lado da calçada.","Mais gente aproveitando a cidade: fora do horário de pico a maioria sai para passear (parques, praças, orla em dia de sol, atrações e universidade), fica mais tempo e emenda outras atividades no lugar; na chuva vão mais às lojas.","Noites mais claras: céu, luz ambiente, lua e água mais iluminados (continua com cara de noite).","Moradores mais espertos: cada um tem um gosto (praia, parques, compras, cultura, esporte ou sair à noite) e vontades de passear e de fazer compras que crescem com o tempo; escolhem lugares perto de casa, almoçam perto do trabalho, fogem do parque e da praia na chuva (e pegam carro, táxi ou ônibus), e quem gosta de noite sai mais tarde. O painel do morador mostra o gosto e as vontades."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
