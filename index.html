@@ -75,7 +75,7 @@ small { color: var(--muted); }
 .rci .bar { position: relative; width: 12px; height: 26px; background: rgba(255, 255, 255, 0.07); border-radius: 4px; overflow: hidden; }
 .rci .bar::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgba(255, 255, 255, 0.25); }
 .rci .bar i { position: absolute; left: 0; right: 0; bottom: 50%; height: 0; border-radius: 3px; transition: height 0.4s, bottom 0.4s; }
-.rci .bar.r i { background: var(--zr); } .rci .bar.c i { background: var(--zc); } .rci .bar.i i { background: var(--zi); }
+.rci .bar.o i { background: #b880f2; } .rci .bar.r i { background: var(--zr); } .rci .bar.c i { background: var(--zc); } .rci .bar.i i { background: var(--zi); }
 .rci .lb { font-size: 10px; font-weight: 800; color: var(--muted); display: block; text-align: center; margin-top: 2px; }
 #hud-warn { background: rgba(255, 107, 107, 0.18); border-color: var(--bad); color: #ffd1d1; cursor: pointer; }
 #hud-warn[data-kind=issue] { background: rgba(255, 207, 90, 0.14); border-color: rgba(255, 207, 90, 0.6); color: #ffe6a8; }
@@ -322,9 +322,10 @@ body.intro-on #hud, body.intro-on #toolbar, body.intro-on #hint, body.intro-on #
     <button class="chip news" id="btn-news" type="button" aria-label="Notícias da cidade" title="Notícias">📰<span id="news-badge" hidden>0</span></button>
     <button class="chip warn-chip" id="hud-warn" type="button" hidden></button>
     <button class="chip mission" id="mission-chip" type="button" hidden>🎯</button>
-    <div class="rci" id="rci" title="Demanda: residencial, comercial, industrial">
+    <div class="rci" id="rci" title="Demanda: residencial, comercial, escritórios, industrial">
       <div><div class="bar r"><i id="rci-R"></i></div><span class="lb">R</span></div>
       <div><div class="bar c"><i id="rci-C"></i></div><span class="lb">C</span></div>
+      <div id="rci-O-w" hidden><div class="bar o"><i id="rci-O"></i></div><span class="lb">E</span></div>
       <div><div class="bar i"><i id="rci-I"></i></div><span class="lb">I</span></div>
     </div>
   </div>
@@ -378,8 +379,8 @@ const Sim = (function () {
   const PARCEL = 24, PX = W / PARCEL;
   const TH = 0.28; // altura de cada patamar do relevo (unidades do mundo)
   const T = { GRASS: 0, WATER: 1, SAND: 2, FOREST: 3 };
-  const Z = { NONE: 0, R: 1, C: 2, I: 3 };
-  const ZK = ['', 'R', 'C', 'I'];
+  const Z = { NONE: 0, R: 1, C: 2, I: 3, O: 4 };
+  const ZK = ['', 'R', 'C', 'I', 'C'];   // escritórios (4) crescem como comércio marcado b.office
   const MONTH_STEPS = 10;
   const GROWTH_P = 0.065;
   const COV_KINDS = ['police', 'fire', 'school', 'university', 'hospital', 'park', 'bus', 'metro', 'garbage', 'stadium', 'parking', 'cargo'];
@@ -427,7 +428,7 @@ const Sim = (function () {
   const BIZ_TIER = {}; BUSINESS.forEach((b, i) => { (BIZ_TIER[b[0]] = BIZ_TIER[b[0]] || []).push(i); });
   // nome fixo de cada comércio/indústria, conforme o porte
   function businessOf(b) {
-    if (b.kind !== 'C' && b.kind !== 'I') return null;
+    if ((b.kind !== 'C' && b.kind !== 'I') || b.office) return null;
     const tier = b.kind === 'C' ? 'C' + b.level : b.level === 1 ? 'I1' : 'I2', list = BIZ_TIER[tier];
     const idx = list[((b.seed >>> 0) + b.x * 7 + b.z * 13) % list.length];
     return { idx, name: BUSINESS[idx][1], color: BUSINESS[idx][2], tier };
@@ -435,6 +436,7 @@ const Sim = (function () {
   const ISSUE_TIPS = {
     'Sem energia': 'Construa uma eólica, solar ou termelétrica perto das zonas.',
     'Sem água': "Construa uma caixa d'água perto das zonas.",
+    'Gente com estudo': 'Escritórios precisam de moradores estudados: construa escolas e universidade perto das casas.',
     'Poluição': 'Afaste indústrias e termelétricas das casas e plante árvores.',
     'Barulho do aeroporto': 'Deixe as casas a mais de 9 quadras do aeroporto.',
     'Trânsito': 'Troque ruas por avenidas e coloque pontos de ônibus ou metrô.',
@@ -547,10 +549,11 @@ const Sim = (function () {
     C: { cap: [6, 18, 45], power: [1, 3, 6], water: [1, 2, 4], lvNeed: [0, 0.22, 0.42], eduNeed: [0, 0, 0.4] },
     I: { cap: [8, 24, 60], power: [2, 5, 9], water: [2, 4, 7], lvNeed: [0, 0, 0],       eduNeed: [0, 0, 0.5] },
   };
-  const ZONE_NAMES = { R: 'Residencial', C: 'Comercial', I: 'Industrial' };
+  const ZONE_NAMES = { R: 'Residencial', C: 'Comercial', I: 'Industrial', O: 'Escritórios' };
   const LEVEL_NAMES = {
     R: ['Casas', 'Sobrados', 'Prédios'],
     C: ['Lojas', 'Comércio', 'Torres comerciais'],
+    O: ['Escritório', 'Prédio de escritórios', 'Torre corporativa'],
     I: ['Galpões', 'Fábricas', 'Alta tecnologia'],
   };
   const TITLES = [
@@ -947,6 +950,7 @@ const Sim = (function () {
       if (this.terrain[i] === T.WATER) return { ok: false, reason: 'Não dá para zonear a água.' };
       if (this.road[i]) return { ok: false, reason: 'Aqui tem rua.' };
       if (this.bld[i] >= 0) return { ok: false, reason: 'Demolir o prédio primeiro.' };
+      if (zk === 'O' && (this.stats.pop || 0) < 600) return { ok: false, reason: 'Escritórios liberam com 600 moradores.' };
       if (this.money < 4) return { ok: false, reason: 'Dinheiro insuficiente.' };
       this.money -= 4;
       this.zone[i] = zv; this.dens[i] = dens || 0;
@@ -1332,6 +1336,9 @@ const Sim = (function () {
         if (this.hoodJoy && this.hoodJoy.some(j => Math.abs(j.x - b.x) <= 8 && Math.abs(j.z - b.z) <= 8)) add('Pedido do bairro atendido', 6);
         for (const a of this.buildings) if (a.kind === 'airport' && !(a.cons > 0)) { const d = Math.hypot(b.x - (a.x + 2), b.z - (a.z + 2)); if (d < 9) add('Barulho do aeroporto', -Math.min(12, (9 - d) * 2)); }
         if (b.level === 3) add('Adensamento', -3);
+      } else if (b.office) {
+        add('Gente com estudo', ((s.edu || 0) - 0.3) * 30); add('Valor do terreno', lv * 18); add('Metrô', cv('metro') * 8); add('Ônibus', cv('bus') * 3); add('Parques', cv('park') * 6);
+        add('Polícia', cv('police') * 6); add('Bombeiros', cv('fire') * 6); add('Poluição', -pol * 14); add('Impostos', taxF); add('Trânsito', -traf * 8); add('Criminalidade', -crime * 8);
       } else if (b.kind === 'C') {
         add('Polícia', cv('police') * 10); add('Bombeiros', cv('fire') * 8); add('Clientes', s.customers * 15); add('Valor do terreno', lv * 15);
         add('Parques', cv('park') * 5); add('Estacionamento', cv('parking') * 6); add('Estádio', cv('stadium') * 5); add('Metrô', cv('metro') * 4);
@@ -1345,7 +1352,7 @@ const Sim = (function () {
       if (!b.watered) add('Sem água', b.kind === 'R' ? -20 : -15);
       if (b.burning) add('Em chamas', -50);
       if (this.flood && this.flood[i]) add('Enchente', -25);
-      if (b.kind === 'R' && this.deadWait > 5) add('Falta cemitério', -Math.min(12, 3 + this.deadWait / 10));
+      if (b.kind === 'R' && this.deadWait > 5) add('Falta cemitério', -Math.min(8, 2 + this.deadWait / 15));
       return { total: clamp(total, 0, 100), list };
     }
 
@@ -1358,9 +1365,9 @@ const Sim = (function () {
       for (let i = 0; i < N; i++) {
         const zv = this.zone[i]; if (!zv || this.bld[i] >= 0) continue;
         if (!this.roadNear[i] || !this.powerCov[i] || !this.waterCov[i]) continue;
-        const kind = ZK[zv]; const dmd = this.demand[kind];
+        const kind = ZK[zv], off = zv === Z.O; const dmd = off ? (this.demand.O || 0) : this.demand[kind];
         if (dmd <= 0.03) continue;
-        if (rnd() < GROWTH_P * dmd) this.spawnZoneBuilding(kind, i % W, (i / W) | 0);
+        if (rnd() < GROWTH_P * dmd) { const nb = this.spawnZoneBuilding(kind, i % W, (i / W) | 0); if (off) nb.office = true; }
       }
     }
 
@@ -1380,7 +1387,7 @@ const Sim = (function () {
       const dn = { R: { n: [0, 0, 0], free: 0 }, C: { n: [0, 0, 0], free: 0 }, I: { n: [0, 0, 0], free: 0 } };
       for (const b of this.buildings) if (dn[b.kind]) dn[b.kind].n[b.level - 1]++;
       let noServ = 0, noPw = 0, noWt = 0; const nsBy = { R: 0, C: 0, I: 0 };
-      for (let i = 0; i < this.N; i++) { const zv = this.zone[i]; if (zv && this.bld[i] < 0 && this.roadNear[i]) { const zk = zv === Z.R ? 'R' : zv === Z.C ? 'C' : 'I'; if (this.powerCov[i] && this.waterCov[i]) dn[zk].free++; else { noServ++; nsBy[zk]++; if (!this.powerCov[i]) noPw++; if (!this.waterCov[i]) noWt++; } } }
+      for (let i = 0; i < this.N; i++) { const zv = this.zone[i]; if (zv && this.bld[i] < 0 && this.roadNear[i]) { const zk = ZK[zv] || 'I'; if (this.powerCov[i] && this.waterCov[i]) dn[zk].free++; else { noServ++; nsBy[zk]++; if (!this.powerCov[i]) noPw++; if (!this.waterCov[i]) noWt++; } } }
       s.free = { R: dn.R.free, C: dn.C.free, I: dn.I.free }; s.noServ = noServ; s.noPw = noPw; s.noWt = noWt; s.nsBy = nsBy;
       s.block = this.growthBlock();
       let upLeft = (this.month % 3 === 0 ? 1 : 0) + Math.floor(s.pop / 5000);
@@ -1392,13 +1399,13 @@ const Sim = (function () {
         if (dv === 2) {                                                                 // alta densidade: sobe logo que a cidade deixa
           if (denseLeft <= 0) return false;
           if (s.pop < (to === 2 ? 300 : 1500)) return false;
-          if (this.demand[b.kind] < (to === 2 ? 0.08 : 0.15)) return false;
+          if (this.dOf(b) < (to === 2 ? 0.08 : 0.15)) return false;
           if (b.kind === 'R' && to === 3 && this.cov.school[this.idx(b.x, b.z)] < 0.15) return false;   // torre só com escola por perto
           return true;
         }
         if (upLeft <= 0 || tot < 6) return false;
         if (s.pop < (to === 2 ? 450 : 2600)) return false;                               // porte da cidade
-        if (this.demand[b.kind] < (to === 2 ? 0.2 : 0.28)) return false;                  // procura forte de verdade
+        if (this.dOf(b) < (to === 2 ? 0.2 : 0.28)) return false;                  // procura forte de verdade
         if (b.kind === 'R' && this.cov.school[this.idx(b.x, b.z)] < 0.15) return false;     // família só sobe de prédio com escola por perto
         if (d.free > Math.max(1, tot * 0.06)) return false;                               // ainda há lote vazio: constrói casa antes
         const share = to === 2 ? clamp((s.pop - 450) / 5000, 0.06, 0.55) : clamp((s.pop - 2600) / 14000, 0.03, 0.28);
@@ -1429,7 +1436,7 @@ const Sim = (function () {
         b.happy = hf.total;
         let worst = null; for (const f of hf.list) if (f.v <= -8 && (!worst || f.v < worst.v)) worst = f;
         b.topIssue = worst ? worst.label : null;
-        let target = clamp(0.45 + 0.45 * this.demand[b.kind] + (b.happy - 50) / 150, 0.05, 1);
+        let target = clamp(0.45 + 0.45 * this.dOf(b) + (b.happy - 50) / 150, 0.05, 1);
         if (!b.powered || !b.watered) target = 0.12;
         if (b.abandoned || b.burning) target = 0.03;
         b.occ += (target - b.occ) * (s.pop < 1500 ? 0.3 : 0.2);
@@ -1455,7 +1462,7 @@ const Sim = (function () {
           }
         }
         // prédios já evoluídos e cheios continuam crescendo para os lotes vizinhos
-        else if (!b.abandoned && !b.burning && b.level >= 2 && b.occ > 0.8 && b.happy > 55 && this.demand[b.kind] > 0.2 && FW(b) * FD(b) < (b.level >= 3 ? 4 : 2) && Math.random() < 0.04) {
+        else if (!b.abandoned && !b.burning && b.level >= 2 && b.occ > 0.8 && b.happy > 55 && this.dOf(b) > 0.2 && FW(b) * FD(b) < (b.level >= 3 ? 4 : 2) && Math.random() < 0.04) {
           if (this.growLot(b)) { b.cons = 2; this.spawnQueue.push({ x: b.x, z: b.z, kind: b.kind, size: 1, evolve: true }); }
         }
       }
@@ -1471,7 +1478,7 @@ const Sim = (function () {
         for (let dz = 0; dz < sd && ok; dz++) for (let dx = 0; dx < sw && ok; dx++) {
           const xx = sx + dx, zz = sz + dz; if (!this.inb(xx, zz)) { ok = false; break; }
           const j = this.idx(xx, zz), o = this.bld[j] >= 0 ? this.bmap.get(this.bld[j]) : null;
-          if (!o || o.kind !== b.kind || o.size !== 1 || o.w || o.level > b.level || o.burning || o.cons > 0 || this.height[j] !== b.h) ok = false; else eat.push(o);
+          if (!o || o.kind !== b.kind || !!o.office !== !!b.office || o.size !== 1 || o.w || o.level > b.level || o.burning || o.cons > 0 || this.height[j] !== b.h) ok = false; else eat.push(o);
         }
         if (ok) opts.push({ eat, nw, nd, nx, nz });
       }
@@ -1590,9 +1597,13 @@ const Sim = (function () {
     }
     taxOf(kind) { const t = this.taxBy; return t && t[kind] !== undefined ? t[kind] : this.tax; }
     setTax(kind, v) { if (!this.taxBy) this.taxBy = { R: this.tax, C: this.tax, I: this.tax }; v = Math.max(0, Math.min(20, Math.round(v))); if (kind === 'all') this.taxBy = { R: v, C: v, I: v }; else if (this.taxBy[kind] !== undefined) this.taxBy[kind] = v; this.tax = Math.round((this.taxBy.R + this.taxBy.C + this.taxBy.I) / 3); }
+    dOf(b) { return b.office ? (this.demand.O || 0) : this.demand[b.kind]; }
     computeDemand() {
       const s = this.stats, tax = this.tax;
-      const cCap = this.buildings.reduce((a, b) => a + (b.kind === 'C' && !b.abandoned ? ZSTAT.C.cap[b.level - 1] * AM(b) : 0), 0);
+      const cCap = this.buildings.reduce((a, b) => a + (b.kind === 'C' && !b.office && !b.abandoned ? ZSTAT.C.cap[b.level - 1] * AM(b) : 0), 0);
+      const oCap = this.buildings.reduce((a, b) => a + (b.office && !b.abandoned ? ZSTAT.C.cap[b.level - 1] * AM(b) : 0), 0);
+      let eS = 0, eN = 0; for (const b of this.buildings) if (b.kind === 'R' && b.occ > 0.1) { const j = this.idx(b.x, b.z); eS += Math.min(1, this.cov.school[j] * 0.6 + this.cov.university[j] * 0.7); eN++; }
+      const edu = eN ? eS / eN : 0; s.edu = edu;
       const iCap = this.buildings.reduce((a, b) => a + (b.kind === 'I' && !b.abandoned ? ZSTAT.I.cap[b.level - 1] * AM(b) : 0), 0);
       const pop = s.pop, workers = s.workers;
       let R = 0.35 + (s.jobsCap - workers) / Math.max(60, workers) * 0.5 + (s.happyR - 50) / 100 * 0.4 - (this.taxOf('R') - 9) * 0.05;
@@ -1604,7 +1615,10 @@ const Sim = (function () {
       if (hub.airport) { C += 0.2; I += 0.08; R += 0.05; }
       C += Math.min(0.25, hub.tour / 400);
       if (hub.port) { I += 0.25; C += 0.06; }
-      this.demand = { R: clamp(R, -1, 1), C: clamp(C, -1, 1), I: clamp(I, -1, 1) };
+      let O = s.pop < 600 ? -0.3 : 0.05 + (s.pop * 0.12 - oCap) / Math.max(40, oCap) * 0.4 + (edu - 0.35) * 0.5 - (this.taxOf('C') - 9) * 0.05 + (hub.airport ? 0.12 : 0) + ((s.unemp || 0) > 0.05 ? s.unemp * 0.5 : 0);
+      if (O > 0) O *= clamp(0.15 + edu * 2, 0.15, 1.2);   // sem gente estudada, quase ninguém abre escritório
+      if (oCap > 0) I -= Math.min(0.15, oCap / Math.max(200, s.pop) * 0.3);   // escritórios tiram parte da procura por indústria
+      this.demand = { R: clamp(R, -1, 1), C: clamp(C, -1, 1), I: clamp(I, -1, 1), O: clamp(O, -1, 1) };
     }
 
     policyCost(k) { const p = POLICIES[k]; return p ? Math.round(p.base + p.perPop * this.stats.pop) : 0; }
@@ -1617,6 +1631,7 @@ const Sim = (function () {
         const cap = zs.cap[b.level - 1] * AM(b) * b.occ;
         const k = kOf[b.kind] || 1;
         if (b.kind === 'R') incBy.R += cap * 1.7 * k;
+        else if (b.office) incBy.C += cap * 3.4 * k * (0.6 + this.landValue[i]) * (1 - 0.1 * this.trafficNear[i]);
         else if (b.kind === 'C') incBy.C += cap * 3.0 * k * (0.5 + this.landValue[i]) * (1 - 0.25 * this.trafficNear[i]) * (1 - 0.2 * (b.crime || 0) * (this.hoodLaw(b, 'seguro') ? 0.6 : 1)) * (this.hoodLaw(b, 'noite') ? 1.25 : 1);
         else { const sp = this.hoodInd(b); incBy.I += cap * 2.2 * k * (b.level === 3 ? 1.5 : 1) * (this.policies.industry ? 0.8 : 1) * (sp ? sp.inc : 1) * (1 + 0.2 * Math.min(1, this.cov.cargo[i])); }
       }
@@ -1956,7 +1971,7 @@ const Sim = (function () {
         v: 3, W, H, seed: this.seed, scenario: { ...this.scenario }, name: this.name, money: Math.round(this.money * 100) / 100, tax: this.tax, taxBy: { ...(this.taxBy || {}) },
         month: this.month, year: this.year, stepCount: this.stepCount, maxPop: this.maxPop, nextId: this.nextId,
         terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), oneway: enc(this.oneway), rbt: enc(this.rbt), flood: enc(this.flood), aging: { e: this.elderly, w: this.deadWait, c: this.deathCarry, g: this.graveUse }, road: enc(this.road), owned: enc(this.owned),
-        buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0]),
+        buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0, b.office ? 1 : 0]),
         milestones: this.milestones.slice(), loans: this.loans.map(l => ({ ...l })), demand: { ...this.demand },
         flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, lines: this.lines || [], lineSeq: this.lineSeq || 0, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
         log: this.log.slice(-40), view: view || null, savedAt: Date.now(),
@@ -1979,7 +1994,7 @@ const Sim = (function () {
       c.name = data.name || 'Cidade Nova'; c.money = data.money; c.tax = data.tax; c.taxBy = data.taxBy && data.taxBy.R !== undefined ? { ...data.taxBy } : { R: data.tax, C: data.tax, I: data.tax };
       c.month = data.month; c.year = data.year; c.stepCount = data.stepCount || 0; c.maxPop = data.maxPop || 0; c.nextId = data.nextId || 1;
       for (const a of data.buildings) {
-        const b = { id: a[0], kind: a[1], x: a[2], z: a[3], size: a[4], level: a[5], occ: a[6], happy: a[7], age: a[8], abandoned: !!a[9], badMonths: a[10], seed: a[11], rot: a[12] || 0, h: a[13] || 0, burning: !!a[14], fireMonths: a[15] || 0, hand: !!a[16], cons: a[17] || 0, crime: 0, powered: true, watered: true, topIssue: null, truckArrived: false }; if (a[18] > 0 && a[19] > 0) { b.w = a[18]; b.d = a[19]; }
+        const b = { id: a[0], kind: a[1], x: a[2], z: a[3], size: a[4], level: a[5], occ: a[6], happy: a[7], age: a[8], abandoned: !!a[9], badMonths: a[10], seed: a[11], rot: a[12] || 0, h: a[13] || 0, burning: !!a[14], fireMonths: a[15] || 0, hand: !!a[16], cons: a[17] || 0, crime: 0, powered: true, watered: true, topIssue: null, truckArrived: false }; if (a[20]) b.office = true; if (a[18] > 0 && a[19] > 0) { b.w = a[18]; b.d = a[19]; }
         if (!ZSTAT[b.kind] && !DEFS[b.kind]) continue;
         c.buildings.push(b); c.bmap.set(b.id, b);
         for (let dz = 0; dz < FD(b); dz++) for (let dx = 0; dx < FW(b); dx++) c.bld[c.idx(b.x + dx, b.z + dz)] = b.id;
@@ -2942,6 +2957,7 @@ const R3 = (function () {
     if (!b.abandoned) {
       if (b.kind === 'R' && b.level === 2) arch = av < 0.22 && W1 > 0.45 ? 'gem' : av < 0.4 && flat && floors >= 3 ? 'pilotis' : '';
       else if (b.kind === 'R' && b.level === 3) arch = av < 0.2 && W1 > 0.55 ? 'twin' : av < 0.4 && flat ? 'terrace' : '';
+      else if (b.office) arch = '';
       else if (b.kind === 'C' && b.level === 1) arch = av < 0.4 ? 'strip' : '';
       else if (b.kind === 'C' && b.level === 2) arch = av < 0.3 && D1 > 0.55 ? 'bigbox' : av < 0.55 ? 'galeria' : '';
       else if (b.kind === 'C' && b.level === 3) arch = av < 0.25 && W1 > 0.5 && flat ? 'mall' : av < 0.5 ? 'hotel' : '';
@@ -2960,6 +2976,7 @@ const R3 = (function () {
       if (b.level === 3 && flat && b.kind !== 'I') roofCol = jit([[0.62, 0.62, 0.6], [0.82, 0.82, 0.8], [0.36, 0.37, 0.4], [0.5, 0.52, 0.5], [0.42, 0.6, 0.38], [0.7, 0.45, 0.35]][Math.floor(vr() * 6)], r, 0.03);
       if (b.kind === 'R' && b.level === 2) { if (sv < 0.4) setStyle('apt'); else if (sv < 0.6) setStyle('brick', BRICK); }
       else if (b.kind === 'R' && b.level === 3) { if (sv < 0.42) setStyle('apt'); else if (sv < 0.58) setStyle('concrete', CONCR); else if (sv < 0.7) setStyle('punch', MIX); else if (sv < 0.8) setStyle('glass', TINT); else if (sv < 0.9) setStyle('brick', BRICK); }
+      else if (b.office) { if (b.level === 1) setStyle(sv < 0.5 ? 'ribbon' : 'punch', sv < 0.5 ? WHITE : TAN); else setStyle(sv < 0.6 ? 'glass' : 'ribbon', sv < 0.6 ? TINT : MIX); }
       else if (b.kind === 'C' && b.level === 1) { if (sv < 0.45) setStyle('store'); else if (sv < 0.65) setStyle('brickshop', BRICK); }
       else if (b.kind === 'C' && b.level === 2) { if (sv < 0.3) setStyle('ribbon', WHITE); else if (sv < 0.55) setStyle('brickshop', BRICK); else if (sv < 0.75) setStyle('store'); }
       else if (b.kind === 'C' && b.level === 3) { if (arch === 'hotel') setStyle('punch', sv < 0.5 ? TAN : MIX); else if (sv < 0.4) setStyle('glass', TINT); else if (sv < 0.66) setStyle('ribbon', MIX); else if (sv < 0.8) setStyle('concrete', CONCR); else if (sv < 0.9) setStyle('punch', DARK); }
@@ -2980,7 +2997,7 @@ const R3 = (function () {
     else if (arch === 'datacenter') noRoof = true;
     else if (arch === 'campus') x1 = x0 + W1 * 0.42;
     if (b.level === 1 && floors === 1 && b.kind !== 'I' && vr() < 0.3) { floors = 2; h = floors * fh; }          // sobrado / loja de dois andares
-    if (b.kind === 'C' && b.level === 1 && vr() < 0.45) falseFront = 0.06 + vr() * 0.06;
+    if (b.kind === 'C' && !b.office && b.level === 1 && vr() < 0.45) falseFront = 0.06 + vr() * 0.06;
     if (tallB && !arch) {
       const W0 = x1 - x0, D0 = z1 - z0, v = vr(), lowCol = mul(wall, 0.92);
       if (v < 0.2 && W0 > 0.5) {            // ala lateral mais baixa
@@ -3082,7 +3099,7 @@ const R3 = (function () {
         solidBox(tb, bx0, y + 0.025, z1 + 0.06, bx1, y + 0.11, z1 + 0.07, trim || [0.35, 0.37, 0.4]);
       }
     }
-    if (b.kind === 'C' && b.level === 1) {
+    if (b.kind === 'C' && b.level === 1 && !b.office) {
       doorL = { x: (x0 + x1) / 2, z: z1 + 0.003, w: 0.11, h: Math.min(0.22, fh * 0.72), glass: true };
       const ins = 0.06, biz = Sim.businessOf(b), sw = Math.min(x1 - x0 - 0.06, 0.7);
       signBoard(tb, biz, (x0 + x1) / 2, h - 0.1, sw, z1 - 0.01, 0.05);
@@ -4907,7 +4924,7 @@ const R3 = (function () {
     for (const m of [sigPole, sigHead]) { m.count = signals.length; m.instanceMatrix.needsUpdate = true; }
   }
 
-  const ZONE_COL = { 1: [0.3, 0.85, 0.4], 2: [0.35, 0.6, 1], 3: [1, 0.8, 0.3] };
+  const ZONE_COL = { 1: [0.3, 0.85, 0.4], 2: [0.35, 0.6, 1], 3: [1, 0.8, 0.3], 4: [0.72, 0.5, 0.95] };
   function rebuildZones() {
     if (zoneMesh) { scene.remove(zoneMesh); zoneMesh.geometry.dispose(); zoneMesh = null; }
     const gb = new GeoBuilder(); const c = cellUV('plain');
@@ -5771,7 +5788,7 @@ const R3 = (function () {
       if (b.cons > 0 || b.abandoned) continue;
       const r = roadIdxOf(b); if (r < 0) continue;
       if (b.kind === 'R') { if (b.occ > 0.12) res.push({ b, r }); }
-      else if (b.kind === 'C') { jobs.push({ b, r }); shops.push({ b, r }); }
+      else if (b.kind === 'C') { jobs.push({ b, r }); if (!b.office) shops.push({ b, r }); }
       else if (b.kind === 'I') { jobs.push({ b, r }); ind.push({ b, r }); }
       else {
         const d = DEFS[b.kind];
@@ -8024,7 +8041,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":65,"date":"2026-11-28","notes":["↶ Desfazer: depois de construir, demolir, zonear ou fazer rua, aparece o botão Desfazer (ou Ctrl+Z) por 2 minutos; volta até 8 obras, com o dinheiro devolvido.","Impostos separados para Moradias, Comércio e Indústria (Orçamento), com quanto cada um rende por mês. Baixar o imposto de um tipo aumenta a procura por ele; subir enche o caixa mas deixa aquele tipo mais infeliz.","Linhas: o painel mostra passageiros por minuto, quantos estão a bordo e a espera média nos pontos (com aviso quando a espera passa de 25 s). O ponto de ônibus mostra quem está esperando e quantos desistiram.","Editar linha sem refazer: em Linhas › Editar, toque num ponto da linha para tirar ou num novo para incluir (ele entra onde o trajeto fica mais curto).","Linhas de metrô (Serviços → 🚇 Linha de metrô): ligue as estações na ordem. Com linhas, o metrô só leva gente entre estações da mesma linha; mais trens = menos espera."]};
+  const APP_VERSION = {"v":66,"date":"2026-11-28","notes":["🏢 Nova zona de Escritórios (em Zonas, libera com 600 moradores): muitos empregos limpos, sem poluição nem caminhões, e rendem bem. Mas só crescem com moradores estudados: escola e universidade perto das casas. A barra E no canto mostra a procura.","Falta de cemitério agora pesa menos na felicidade (o aviso continua).","↶ Desfazer: depois de construir, demolir, zonear ou fazer rua, aparece o botão Desfazer (ou Ctrl+Z) por 2 minutos; volta até 8 obras, com o dinheiro devolvido.","Impostos separados para Moradias, Comércio e Indústria (Orçamento), com quanto cada um rende por mês. Baixar o imposto de um tipo aumenta a procura por ele; subir enche o caixa mas deixa aquele tipo mais infeliz."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -8109,7 +8126,7 @@ const Snd = (function () {
   const CATS = [
     { id: 'hand', ic: '✋', lb: 'Mover', tools: [] },
     { id: 'roads', ic: '🛣️', lb: 'Ruas', tools: ['road', 'avenue', 'oneway', 'rbt', 'bulldoze'] },
-    { id: 'zones', ic: '🏘️', lb: 'Zonas', tools: ['zoneR', 'zoneRH', 'zoneC', 'zoneCH', 'zoneI'] },
+    { id: 'zones', ic: '🏘️', lb: 'Zonas', tools: ['zoneR', 'zoneRH', 'zoneC', 'zoneCH', 'zoneO', 'zoneI'] },
     { id: 'energy', ic: '⚡', lb: 'Energia', tools: ['wind', 'solar', 'coal', 'water'] },
     { id: 'services', ic: '🏛️', lb: 'Serviços', tools: ['police', 'fire', 'school', 'hospital', 'university', 'bus', 'busline', 'metro', 'metroline', 'port', 'cruise', 'airport', 'landfill', 'recycling', 'cemetery', 'cargo'] },
     { id: 'leisure', ic: '🌳', lb: 'Lazer', tools: ['park', 'plaza', 'fountain', 'playground', 'garden', 'parking', 'promenade', 'monument', 'lighthouse', 'museum', 'stadium', 'amusement', 'zoo'] },
@@ -8128,6 +8145,7 @@ const Snd = (function () {
     bulldoze: { ic: '🚜', lb: 'Demolir', cost: 3, hint: 'Toque no item e de novo no mesmo lugar para demolir ($3 por item); ou marque uma área com dois cantos. Zonas vazias saem de graça.' },
     zoneR: { ic: '🏠', lb: 'Casas', cost: 4, hint: 'Baixa densidade: só casas. Toque nos dois cantos da área e de novo no último para zonear ($4 por quadra). Precisa de rua, energia e água por perto.' },
     zoneRH: { ic: '🏢', lb: 'Prédios', cost: 4, hint: 'Alta densidade: começam casas que viram prédios e torres assim que a cidade cresce (prédios a partir de 300 habitantes, torres a partir de 1.500; precisa de escola por perto). Passe por cima de casas para mudar a densidade.' },
+    zoneO: { ic: '🏢', lb: 'Escritórios', cost: 4, hint: 'Escritórios dão muitos empregos limpos (sem poluição, sem caminhões) e rendem bem, mas precisam de moradores com estudo: escola e universidade perto das casas. Liberam com 600 moradores.' },
     zoneC: { ic: '🏪', lb: 'Lojas', cost: 4, hint: 'Baixa densidade: lojinhas de bairro. Marque a área com dois toques e confirme ($4 por quadra). Lojas dão empregos e dependem dos moradores como clientes.' },
     zoneCH: { ic: '🏬', lb: 'Centro comercial', cost: 4, hint: 'Alta densidade: lojas que viram galerias e torres comerciais conforme a cidade cresce. Passe por cima de lojas para mudar a densidade.' },
     zoneI: { ic: '🏭', lb: 'Indústria', cost: 4, hint: 'Marque a área com dois toques e confirme ($4 por quadra). Muitos empregos, mas polui: deixe longe das casas.' },
@@ -8142,9 +8160,9 @@ const Snd = (function () {
     drive: { ic: '🚗', lb: 'Dirigir', hint: 'Toque numa rua para começar a dirigir.' },
     photo: { ic: '📷', lb: 'Foto', hint: 'Tira uma foto da tela atual.' },
   };
-  const ZONE_OF = { zoneR: 'R', zoneRH: 'R', zoneC: 'C', zoneCH: 'C', zoneI: 'I' };
-  const DENS_OF = { zoneR: 1, zoneRH: 2, zoneC: 1, zoneCH: 2, zoneI: 0 };
-  const CURSOR_COL = { road: 0xf2f2f2, avenue: 0xffe08a, zoneR: 0x5fd38a, zoneRH: 0x2fa35a, zoneC: 0x6fb6ff, zoneCH: 0x3a7fd6, zoneI: 0xf3c04b, bulldoze: 0xff6b6b, hand: 0xffffff, grass: 0x6fd36f, sand: 0xf0e2a0, trees: 0x3fa35f, raise: 0xffffff, lower: 0xffffff, dig: 0x5fb0ff, fill: 0xd8c8a0 };
+  const ZONE_OF = { zoneR: 'R', zoneRH: 'R', zoneC: 'C', zoneCH: 'C', zoneO: 'O', zoneI: 'I' };
+  const DENS_OF = { zoneR: 1, zoneRH: 2, zoneC: 1, zoneCH: 2, zoneO: 0, zoneI: 0 };
+  const CURSOR_COL = { road: 0xf2f2f2, avenue: 0xffe08a, zoneR: 0x5fd38a, zoneRH: 0x2fa35a, zoneC: 0x6fb6ff, zoneCH: 0x3a7fd6, zoneO: 0xb880f2, zoneI: 0xf3c04b, bulldoze: 0xff6b6b, hand: 0xffffff, grass: 0x6fd36f, sand: 0xf0e2a0, trees: 0x3fa35f, raise: 0xffffff, lower: 0xffffff, dig: 0x5fb0ff, fill: 0xd8c8a0 };
   const TILE_COL = { road: [1, 1, 1], avenue: [1, 0.9, 0.5], zoneR: [0.35, 0.9, 0.5], zoneRH: [0.2, 0.65, 0.35], zoneC: [0.45, 0.7, 1], zoneCH: [0.25, 0.5, 0.85], zoneI: [1, 0.8, 0.3], bulldoze: [1, 0.4, 0.4], grass: [0.45, 0.85, 0.45], sand: [0.95, 0.9, 0.6], trees: [0.25, 0.65, 0.35], raise: [1, 1, 1], lower: [0.8, 0.8, 0.8], dig: [0.4, 0.7, 1], fill: [0.85, 0.75, 0.55] };
   const toolName = id => (TOOLS[id] && TOOLS[id].lb) || (DEFS[id] && DEFS[id].name) || (HAND[id] && HAND[id].name) || (TERRA[id] && TERRA[id].name) || id;
   const toolCost = id => (TOOLS[id] && TOOLS[id].cost) || (DEFS[id] && DEFS[id].cost) || (HAND[id] && HAND[id].cost) || (TERRA[id] && TERRA[id].cost) || 0;
@@ -8745,8 +8763,9 @@ const Snd = (function () {
     $('#happy-ic').textContent = hv === null ? '🙂' : hv >= 75 ? '😄' : hv >= 55 ? '🙂' : hv >= 40 ? '😐' : '😟';
     $('#name-text').textContent = c.name; $('#title-text').textContent = s.title;
     $('#date').textContent = `${MONTHS[c.month - 1]} · ano ${c.year}`;
-    for (const k of ['R', 'C', 'I']) {
-      const v = c.demand[k]; const el = $('#rci-' + k);
+    { const oEl = $('#rci-O-w'); if (oEl) oEl.hidden = (c.stats.pop || 0) < 600; }
+    for (const k of ['R', 'C', 'O', 'I']) {
+      const v = c.demand[k] || 0; const el = $('#rci-' + k); if (!el) continue;
       el.style.height = Math.round(Math.abs(v) * 50) + '%';
       el.style.bottom = v >= 0 ? '50%' : (50 - Math.abs(v) * 50) + '%';
     }
@@ -8895,10 +8914,11 @@ const Snd = (function () {
       if (ZSTAT[b.kind]) {
         const zs = ZSTAT[b.kind]; const cap = zs.cap[b.level - 1]; const filled = Math.round(cap * b.occ);
         const biz = Sim.businessOf(b);
-        title = biz ? biz.name : `${LEVEL_NAMES[b.kind][b.level - 1]} · nível ${b.level}`;
+        const LK = b.office ? 'O' : b.kind;
+        title = biz ? biz.name : `${LEVEL_NAMES[LK][b.level - 1]} · nível ${b.level}`;
         if (biz) parts.push(`<p class="sub"><b>${LEVEL_NAMES[b.kind][b.level - 1]} · nível ${b.level}</b></p>`);
         const hf = c.happinessFactors(b);
-        parts.push(`<p class="sub">${ZONE_NAMES[b.kind]}${b.hand ? ' · colocado à mão' : ''}${b.abandoned ? ' · <b class="bad">abandonado</b>' : ''}${b.burning ? ' · <b class="bad">🔥 em chamas</b>' : ''} · ${b.age} meses</p>`);
+        parts.push(`<p class="sub">${ZONE_NAMES[LK]}${b.hand ? ' · colocado à mão' : ''}${b.abandoned ? ' · <b class="bad">abandonado</b>' : ''}${b.burning ? ' · <b class="bad">🔥 em chamas</b>' : ''} · ${b.age} meses</p>`);
         if (b.cons > 0) parts.push(`<p class="sub"><b class="warn">🏗️ Em obras:</b> fica pronto em ${plural(b.cons, 'mês', 'meses')}.${b.age > 0 ? ' Os moradores voltam quando a obra terminar.' : ' Os primeiros moradores chegam quando a obra terminar.'}</p>`);
         parts.push(`<div class="row"><span>${b.kind === 'R' ? 'Moradores' : 'Empregos'}</span><b>${filled} / ${cap}</b></div>${bar(b.occ, 'var(--info)')}`);
         parts.push(`<div class="row"><span>Felicidade</span><b>${Math.round(b.happy)}%</b></div>${bar(b.happy / 100, b.happy >= 55 ? 'var(--good)' : b.happy >= 35 ? 'var(--warn)' : 'var(--bad)')}`);
@@ -8915,8 +8935,9 @@ const Snd = (function () {
           if (b.occ <= 0.65) tips.push('ocupação acima de 65%');
           if (lv < need) tips.push(`valor do terreno acima de ${Math.round(need * 100)} (hoje ${Math.round(lv * 100)})`);
           if (c.stats.education < edu) tips.push(`educação de ${Math.round(edu * 100)}% (hoje ${Math.round(c.stats.education * 100)}%)`);
-          if (c.demand[b.kind] <= 0.08) tips.push('mais demanda ' + ZONE_NAMES[b.kind].toLowerCase());
-          parts.push(`<p class="sub">Para evoluir sozinho para ${LEVEL_NAMES[b.kind][b.level].toLowerCase()}: ${tips.length ? tips.join(', ') : 'quase lá, aguarde'}.</p>`);
+          if (c.dOf(b) <= 0.08) tips.push('mais demanda ' + ZONE_NAMES[LK].toLowerCase());
+          if (b.office && (c.stats.edu || 0) < 0.35) tips.push('moradores com mais estudo (escola e universidade)');
+          parts.push(`<p class="sub">Para evoluir sozinho para ${LEVEL_NAMES[LK][b.level].toLowerCase()}: ${tips.length ? tips.join(', ') : 'quase lá, aguarde'}.</p>`);
         }
       } else {
         const d = DEFS[b.kind];
@@ -8954,7 +8975,7 @@ const Snd = (function () {
         parts.push('<div class="actions"><button class="btn ghost" data-routes>🧭 Ver rotas daqui</button><button class="btn ghost" data-walk>Andar aqui</button><button class="btn danger" data-demolish>Demolir</button></div>');
       }
     } else if (c.zone[i]) {
-      const k = Sim.ZK[c.zone[i]];
+      const k = c.zone[i] === 4 ? 'O' : Sim.ZK[c.zone[i]];
       title = `Zona ${ZONE_NAMES[k].toLowerCase()} vazia`;
       if (c.roadNearDirty) c.recomputeRoadNear();
       const chk = (ok, t) => `<li class="${ok ? 'ok' : 'no'}">${ok ? '✅' : '❌'} ${t}</li>`;
