@@ -6231,7 +6231,7 @@ const R3 = (function () {
     const cd = carDoor(a), d = a.px !== undefined ? nearDoor(a, cd) : null;
     if (d && d.same && d.dist < 1.15) { const c = pedLine(d.x + (d.ix || 0), d.z + (d.iz || 0), d.y, cd.x, cd.z, (a.py || d.y) + 0.045, tileIndexAt(a.px, a.pz)); if (c) { if (d.db) openDoor(d.db); if (a.cit) c.cit = a.cit; a.pend = { r: dest, b: destB }; a.boardT = d.dist / c.speed + 0.25; return; } }
     // carro mais longe: o dono vem pela calçada até a quadra do carro
-    if (d && a.px !== undefined && peds.length < 280) { const r0 = roadIdxOf(d.b), tl = tileIndexAt(a.px, a.pz), pth = r0 >= 0 && tl >= 0 && r0 !== tl ? bfsPath(r0, tl) : null; if (pth && pth.length > 1 && pth.length <= 7) { const c = newPed(pth, 'visit', d.b, null, Math.random); if (a.cit) c.cit = a.cit; peds.push(c); a.pend = { r: dest, b: destB }; a.boardT = pth.length / c.speed + 2; return; } }
+    if (d && a.px !== undefined && peds.length < 210) { const r0 = roadIdxOf(d.b), tl = tileIndexAt(a.px, a.pz), pth = r0 >= 0 && tl >= 0 && r0 !== tl ? bfsPath(r0, tl) : null; if (pth && pth.length > 1 && pth.length <= 7) { const c = newPed(pth, 'visit', d.b, null, Math.random); if (a.cit) c.cit = a.cit; peds.push(c); a.pend = { r: dest, b: destB }; a.boardT = pth.length / c.speed + 2; return; } }
     if (startTrip(a, dest, false, destB)) a.destB = destB;
   }
   // carro estacionado sai para um destino: entra na faixa quando ela está livre e já leva a vaga de chegada reservada
@@ -6647,7 +6647,7 @@ const R3 = (function () {
     if (!path || path.length < 2) return;
     const c = pedGo(L, from, to, path, purpose, r);
     // 3 em cada 10 saem acompanhados: andam lado a lado, no mesmo passo
-    if (c && !c.ride && peds.length < 280 && Math.random() < (purpose === 'park' || purpose === 'fun' ? 0.3 : 0.12)) {
+    if (c && !c.ride && peds.length < 200 && Math.random() < (purpose === 'park' || purpose === 'fun' ? 0.2 : 0.08)) {
       const c2 = newPed(path, purpose, from, to, r); c2.speed = c.speed; c2.sg = c.sg; planCross(c2); c2.t = c.t; c2.seg = c.seg; c2.state = c.state;
       c2.lat = c.lat < 0.45 ? c.lat + 0.034 : c.lat - 0.034; if (c.mv) c2.mv = Object.assign({}, c.mv, { k: -0.12 }); else c2.mv = null;
       if (Math.random() < 0.4) { c2.kid = true; c2.size = 0.6 + Math.random() * 0.1; }
@@ -6964,8 +6964,8 @@ const R3 = (function () {
   const PEDMAX = 300;
   function updatePeds(dt, now) {
     const L = refreshLists(now), s = city.stats;
-    const target = Math.min(150, Math.floor(s.pop / 9 * (1 - nightK * 0.65)) + (L.res.length ? 2 : 0));
-    if (dt > 0) for (let k = 0; k < 3 && peds.length - peds.reduce((n, c) => n + (c.cit ? 1 : 0), 0) < target && peds.length < 290; k++) if (Math.random() < 0.6) spawnPed(L);
+    const target = Math.min(100, Math.floor(s.pop / 14 * (1 - nightK * 0.65)) + (L.res.length ? 2 : 0));
+    if (dt > 0) for (let k = 0; k < 3 && peds.length - peds.reduce((n, c) => n + (c.cit ? 1 : 0), 0) < target && peds.length < 210; k++) if (Math.random() < 0.6) spawnPed(L);
     if (dt > 0) {
       const tick = () => Math.random() < dt * 2.2 && peds.length < 280;
       const out = b => { const r0 = roadIdxOf(b), u = Math.random(), pool = u < 0.4 && L.funs.length ? L.funs : u < 0.7 && L.parks.length ? L.parks : L.shops; if (r0 < 0 || !pool.length) return; const d = rnd(pool); if (d.b === b) return; const p = bfsPath(r0, d.r); if (p && p.length > 1 && p.length < 40) { const c = pedGo(L, b, d.b, p, isDeco(d.b) ? 'park' : 'fun', { b, r: r0 }); if (c) c.tourist = true; } };
@@ -7752,7 +7752,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":58,"date":"2026-11-28","notes":["Semáforos mais espertos: o sinal agora enxerga a fila inteira (as quadras de trás também), então não fecha mais depois de passar 1 carro só quando o lado tem fila; só fecha depois de um instante sem ninguém chegando, e fila longa ganha verde mais comprido.","Bairros: cada região da cidade é um bairro com nome (dá para renomear). Toque num prédio ou rua e em \"Leis do bairro\": Bairro verde, Vida noturna, Vizinhança segura e Bairro histórico, cada um com seu efeito e custo, e o bairro fica contornado em laranja no mapa.","Indústria especializada por bairro: Agronegócio (silos), Madeireira (pilhas de toras), Petróleo (tanques, rende mais e polui mais) e Tecnologia (fábricas limpas de vidro e painéis, com 2.000 habitantes).","Terminal de carga (Serviços, com 1.200 habitantes): pátio de contêineres com trem e guindaste; indústrias por perto rendem 20% mais e menos caminhões passam pela cidade.","Rotas: toque numa rua e em \"Ver rotas daqui\" para ver em azul as viagens de casa ao trabalho que passam por ela."]};
+  const APP_VERSION = {"v":59,"date":"2026-11-28","notes":["Menos pedestres nas ruas: o número de pessoas andando ao mesmo tempo caiu cerca de um terço (e menos duplas), sem tirar a turma dos parques, da orla e dos moradores que você acompanha.","Semáforos mais espertos: o sinal agora enxerga a fila inteira (as quadras de trás também), então não fecha mais depois de passar 1 carro só quando o lado tem fila; só fecha depois de um instante sem ninguém chegando, e fila longa ganha verde mais comprido.","Bairros: cada região da cidade é um bairro com nome (dá para renomear). Toque num prédio ou rua e em \"Leis do bairro\": Bairro verde, Vida noturna, Vizinhança segura e Bairro histórico, cada um com seu efeito e custo, e o bairro fica contornado em laranja no mapa.","Indústria especializada por bairro: Agronegócio (silos), Madeireira (pilhas de toras), Petróleo (tanques, rende mais e polui mais) e Tecnologia (fábricas limpas de vidro e painéis, com 2.000 habitantes).","Terminal de carga (Serviços, com 1.200 habitantes): pátio de contêineres com trem e guindaste; indústrias por perto rendem 20% mais e menos caminhões passam pela cidade."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
