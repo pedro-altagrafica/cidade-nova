@@ -5840,36 +5840,49 @@ const R3 = (function () {
     if (kind === 'trab' && L.jobs.length) { const p = Math.random() < 0.55 ? bfsTo(home.r, i => L.jobTile[i], 5000) : null, w = p ? atTile(L.jobs, p[p.length - 1]) : rnd(L.jobs).b; work = w || rnd(L.jobs).b; }
     else if (kind === 'estud' && L.schools.length) { const p = bfsTo(home.r, i => L.schoolTile[i], 6000), w = p ? atTile(L.schools, p[p.length - 1]) : null; work = w || rnd(L.schools).b; }
     const c = { id: citSeq++, name: FIRST[Math.floor(Math.random() * FIRST.length)] + ' ' + LAST[Math.floor(Math.random() * LAST.length)], kind: work ? kind : 'livre', home: home.b, homeItem: home, work, car: car || null,
-      at: home.b, st: 'in', goal: null, why: '', wake: sigT + Math.random() * 10, t0: 0, ent: null, mode: '', leave: 0.25 + Math.random() * 0.13, back: 0.67 + Math.random() * 0.12, workDay: -1 };
-    if (pre) { c.name = pre[0]; c.leave = pre[5]; c.back = pre[6]; const w = pre[3] >= 0 ? city.bmap.get(pre[3]) : null; if (w) { c.work = w; c.kind = pre[1] === 'estud' ? 'estud' : 'trab'; } else if (pre[1] === 'livre') { c.work = null; c.kind = 'livre'; } }
+      at: home.b, st: 'in', goal: null, why: '', wake: sigT + Math.random() * 10, t0: 0, ent: null, mode: '', leave: 0.25 + Math.random() * 0.13, back: 0.67 + Math.random() * 0.12, workDay: -1,
+      like: rnd(LIKES), need: { fun: Math.random() * 0.6, shop: Math.random() * 0.5 }, needT: sigT, lunchDay: -1 };
+    if (pre) { c.name = pre[0]; c.leave = pre[5]; c.back = pre[6]; if (pre[7] && LIKES.includes(pre[7])) c.like = pre[7]; const w = pre[3] >= 0 ? city.bmap.get(pre[3]) : null; if (w) { c.work = w; c.kind = pre[1] === 'estud' ? 'estud' : 'trab'; } else if (pre[1] === 'livre') { c.work = null; c.kind = 'livre'; } }
     if (car) car.cit = c; cits.push(c); return c;
   }
   function citArrive(c, b) {
     c.at = alive(b) ? b : alive(c.goal) ? c.goal : c.home; c.st = 'in'; c.ent = null; c.goal = null;
     if (c.at === c.work) c.workDay = dayN;
-    c.wake = sigT + (c.at === c.home ? 8 + Math.random() * 18 : c.at === c.work ? 5 : 22 + Math.random() * 40);
+    c.wake = sigT + (c.at === c.home ? 8 + Math.random() * 18 : c.at === c.work ? 5 : c.purp === 'lunch' ? 6 + Math.random() * 5 : 22 + Math.random() * 40);
   }
-  const WHY = { show: 'indo ao show na praça', feira: 'indo à feira', game: 'indo ao jogo no estádio', work: 'indo para o trabalho', school: 'indo para a escola', home: 'voltando para casa', shop: 'indo às compras', park: 'indo ao parque', fun: 'saindo para passear', visit: 'visitando um amigo' };
+  // cada morador tem um gosto; as vontades de passear e de fazer compras crescem com o tempo e baixam quando ele sai
+  const citLog = {};
+  const LIKES = ['praia', 'parque', 'compras', 'cultura', 'esporte', 'noite'];
+  const LIKE_TXT = { praia: 'praia', parque: 'parques', compras: 'compras', cultura: 'museus e passeios', esporte: 'esporte', noite: 'sair à noite' };
+  const OUTDOOR = { park: 1, beach: 1, feira: 1, game: 1, jog: 1 };
+  // lugar mais perto (pela rua) de uma lista; às vezes escolhe outro qualquer, para variar
+  function nearOf(c, list, tile, filter) {
+    const pool = filter ? list.filter(o => filter(o.b)) : list; if (!pool.length) return null;
+    if (Math.random() < 0.7) { const r0 = roadIdxOf(c.at), set = filter ? new Set(pool.map(o => o.r)) : null, p = bfsTo(r0, set ? i => set.has(i) : i => tile[i], 2500); if (p) { const end = p[p.length - 1], f = pool.filter(o => o.r === end); if (f.length) return rnd(f).b; } }
+    return rnd(pool).b;
+  }
+  const WHY = { lunch: 'saindo para almoçar', night: 'saindo à noite', beach: 'indo à praia', culture: 'indo passear', jog: 'indo correr no parque', show: 'indo ao show na praça', feira: 'indo à feira', game: 'indo ao jogo no estádio', work: 'indo para o trabalho', school: 'indo para a escola', home: 'voltando para casa', shop: 'indo às compras', park: 'indo ao parque', fun: 'saindo para passear', visit: 'visitando um amigo' };
   function citGo(L, c, dest, purpose, drivingNow, cap) {
     if (!alive(dest) || dest === c.at) return false;
     const r0 = roadIdxOf(c.at), r1 = roadIdxOf(dest); if (r0 < 0 || r1 < 0) return false;
     const car = c.car && (c.car.state === 'curb' || c.car.state === 'garage') && !c.car.pend && c.car.destB === c.at ? c.car : null;
     const p = bfsPath(r0, r1); if (!p || p.length < 2) return false;
-    if (car && p.length > 6 && DEFS[dest.kind] && DEFS[dest.kind].needRoad !== false || car && p.length > 6 && !DEFS[dest.kind]) {
+    const minCar = weather.rain > 0.3 ? 3 : 6;
+    if (car && p.length > minCar && DEFS[dest.kind] && DEFS[dest.kind].needRoad !== false || car && p.length > minCar && !DEFS[dest.kind]) {
       if (drivingNow >= cap) return false;                    // rua cheia: espera um pouco em vez de engarrafar
       callTrip(car, r1, dest); if ((car.state === 'curb' || car.state === 'garage') && !car.pend) return false;
       c.ent = car; c.mode = 'de carro';
     } else {
-      if (!car && p.length > 10 && Math.random() < 0.5 && hailTaxi(c, r0, dest, r1)) { c.st = 'go'; c.goal = dest; c.why = WHY[purpose] || 'saindo'; c.t0 = sigT; return true; }
+      if (!car && p.length > (weather.rain > 0.3 ? 4 : 10) && Math.random() < (weather.rain > 0.3 ? 0.8 : 0.5) && hailTaxi(c, r0, dest, r1)) { c.st = 'go'; c.goal = dest; c.why = WHY[purpose] || 'saindo'; c.t0 = sigT; return true; }
       if (peds.length >= 285) return false;
       const pd = pedGo(L, c.at, dest, p, purpose, c.homeItem); if (!pd) return false;
       pd.cit = c; c.ent = pd; c.mode = pd.ride ? (pd.ride.mode === 'metro' ? 'de metrô' : 'de ônibus') : 'a pé';
     }
-    c.st = 'go'; c.goal = dest; c.why = WHY[purpose] || 'saindo'; c.t0 = sigT; return true;
+    c.st = 'go'; c.goal = dest; c.why = WHY[purpose] || 'saindo'; c.purp = purpose; c.t0 = sigT; citLog[purpose] = (citLog[purpose] || 0) + 1; return true;
   }
   function updateCits(L, drivingNow, cap) {
     citLists = L; updateFeira(L); updateShow(L, sigT); updateScene(sigT);
-    if (sigT - citSaveT > 6 || sigT < citSaveT) { citSaveT = sigT; city.citsSave = cits.map(c => [c.name, c.kind, c.home.id, c.work ? c.work.id : -1, c.car ? 1 : 0, +c.leave.toFixed(3), +c.back.toFixed(3)]); }
+    if (sigT - citSaveT > 6 || sigT < citSaveT) { citSaveT = sigT; city.citsSave = cits.map(c => [c.name, c.kind, c.home.id, c.work ? c.work.id : -1, c.car ? 1 : 0, +c.leave.toFixed(3), +c.back.toFixed(3), c.like]); }
     for (let n = 0; n < 14 && cits.length; n++) {
       citIdx = (citIdx + 1) % cits.length; const c = cits[citIdx];
       if (!alive(c.home)) { if (c.car) c.car.cit = null; cits.splice(citIdx, 1); continue; }
@@ -5877,13 +5890,39 @@ const R3 = (function () {
       if (c.work && !alive(c.work)) { c.work = null; c.kind = 'livre'; }
       if (c.st === 'go') { const e = c.ent, gone = !e || (e.type ? agents.indexOf(e) < 0 : peds.indexOf(e) < 0 && !e.hidden && !e.onBus); if (sigT - c.t0 > 260 || (gone && sigT - c.t0 > 6)) citArrive(c, c.goal); continue; }
       if (sigT < c.wake) continue;
-      const h = tod, atHome = c.at === c.home, d = Math.random(), wkend = dayN % 7 >= 5; let dest = null, why = '';
+      const h = tod, atHome = c.at === c.home, d = Math.random(), wkend = dayN % 7 >= 5, rain = weather.rain > 0.3; let dest = null, why = '';
+      { const el = Math.max(0, Math.min(150, sigT - c.needT)); c.needT = sigT; c.need.fun = Math.min(1, c.need.fun + el / (wkend ? 160 : 260)); c.need.shop = Math.min(1, c.need.shop + el / 320); }
       const pickLeisure = () => { const u = Math.random(); if (showOn() && u < 0.6) { const sp = feiraSpots(L); if (sp.length) { dest = sp[0].b; why = 'show'; return; } } if (feiraOn() && u < 0.5) { const sp = feiraSpots(L); if (sp.length) { dest = rnd(sp).b; why = 'feira'; return; } } if (matchSoon() && L.stadiums.length && u < 0.6) { dest = rnd(L.stadiums).b; why = 'game'; return; } if (u < 0.34 && L.shops.length) { dest = rnd(L.shops).b; why = 'shop'; } else if (u < 0.62 && L.parks.length) { dest = rnd(L.parks).b; why = 'park'; } else if (u < 0.82 && L.funs.length) { dest = rnd(L.funs).b; why = 'fun'; } else if (L.res.length > 1) { dest = rnd(L.res).b; why = 'visit'; } };
+      // passeio de acordo com o gosto e com o tempo (chuva tira a vontade de parque e praia)
+      const pickByLike = () => {
+        if (c.need.shop > c.need.fun + 0.15 && L.shops.length) { dest = nearOf(c, L.shops, L.shopTile); why = 'shop'; return; }
+        const lk = c.like, day = h > 0.32 && h < 0.72;
+        if (lk === 'praia' && !rain && day) { dest = nearOf(c, L.parks, L.parkTile, b => b.kind === 'promenade'); if (dest) { why = 'beach'; return; } }
+        if (lk === 'cultura' && L.attractions.length) { dest = nearOf(c, L.attractions, L.funTile, b => b.kind !== 'lighthouse'); if (dest) { why = 'culture'; return; } }
+        if (lk === 'esporte' && !rain) { if (matchSoon() && L.stadiums.length) { dest = rnd(L.stadiums).b; why = 'game'; return; } dest = nearOf(c, L.parks, L.parkTile, b => b.kind === 'park'); if (dest) { why = 'jog'; return; } }
+        if (lk === 'noite' && h > 0.74 && L.shops.length) { dest = nearOf(c, L.shops, L.shopTile); why = 'night'; return; }
+        if (lk === 'compras' && L.shops.length) { dest = nearOf(c, L.shops, L.shopTile); why = 'shop'; return; }
+        if (!rain && L.parks.length && Math.random() < 0.7) { dest = nearOf(c, L.parks, L.parkTile); why = 'park'; return; }
+        if (rain && L.shops.length) { dest = nearOf(c, L.shops, L.shopTile); why = 'shop'; return; }
+        pickLeisure();
+      };
+      const lateH = c.like === 'noite' ? 0.97 : c.kind === 'livre' ? 0.82 : 0.9;
       if (c.work && atHome && !wkend && c.workDay !== dayN && h > c.leave && h < 0.6) { dest = c.work; why = c.kind === 'estud' ? 'school' : 'work'; }
-      else if (c.work && c.at === c.work) { if (h > c.back || h < 0.2) { if (d < 0.25 && L.shops.length) { dest = rnd(L.shops).b; why = 'shop'; } else { dest = c.home; why = 'home'; } } }
+      else if (c.work && c.at === c.work) {
+        // almoço perto do trabalho e volta
+        if (c.kind === 'trab' && c.lunchDay !== dayN && h > 0.46 && h < 0.54 && L.shops.length && Math.random() < 0.45) { c.lunchDay = dayN; const r0 = roadIdxOf(c.at), p = bfsTo(r0, i => L.shopTile[i], 600); if (p) { dest = atTile(L.shops, p[p.length - 1]); why = 'lunch'; } }
+        else if (h > c.back || h < 0.2) { if (c.need.shop > 0.6 && L.shops.length) { dest = nearOf(c, L.shops, L.shopTile); why = 'shop'; } else { dest = c.home; why = 'home'; } }
+      }
+      else if (c.work && c.lunchDay === dayN && c.at !== c.home && c.at !== c.work && h < c.back - 0.04 && h > 0.4) { dest = c.work; why = 'work'; }
       else if (!atHome) { dest = c.home; why = 'home'; }
-      else if (h > 0.3 && h < (showOn() ? 0.92 : 0.9) && (!c.work || wkend || c.workDay === dayN || h > 0.62) && d < (matchSoon() && L.stadiums.length ? 0.3 : feiraOn() || showOn() ? 0.35 : wkend ? 0.22 : c.work ? 0.06 : 0.12)) pickLeisure();
-      if (!dest || !citGo(L, c, dest, why, drivingNow, cap)) c.wake = sigT + 3 + Math.random() * 6; else if (c.mode === 'de carro') drivingNow++;
+      else if (h > 0.3 && h < (showOn() ? 0.92 : lateH) && (!c.work || wkend || c.workDay === dayN || h > 0.62)) {
+        const ev = matchSoon() && L.stadiums.length ? 0.3 : feiraOn() || showOn() ? 0.35 : 0, want = Math.max(c.need.fun, c.need.shop);
+        let pr = Math.max(0, want - 0.35) * (wkend ? 0.9 : 0.6); if (rain && want < 0.9) pr *= 0.35;
+        if (ev && !rain && d < ev) pickLeisure(); else if (d < pr) pickByLike();
+      }
+      if (dest && rain && OUTDOOR[why] && Math.random() < 0.7) dest = null;    // chovendo: desiste do passeio ao ar livre
+      if (!dest || !citGo(L, c, dest, why, drivingNow, cap)) c.wake = sigT + 3 + Math.random() * 6;
+      else { if (c.mode === 'de carro') drivingNow++; if (why === 'shop' || why === 'lunch' || why === 'night') c.need.shop = Math.max(0, c.need.shop - 0.8); if (why !== 'home' && why !== 'work' && why !== 'school' && why !== 'lunch') c.need.fun = Math.max(0, c.need.fun - (why === 'shop' ? 0.35 : 0.85)); }
     }
   }
   const bLabel = b => { if (!b) return ''; const bz = Sim.businessOf(b); if (bz) return bz.name; const d = DEFS[b.kind]; return d ? d.name : b.kind === 'R' ? ['Casa', 'Prédio residencial', 'Torre residencial'][b.level - 1] || 'Casa' : 'Prédio'; };
@@ -5902,7 +5941,7 @@ const R3 = (function () {
     let status;
     if (c.st === 'go') { const e = c.ent; status = (e && e.job && e.job.cit === c && e.job.stage === 0 ? 'Esperando o táxi' : e && e.state === 'act' ? 'Aproveitando o passeio' : e && e.state === 'waitbus' ? 'Esperando o ônibus' : e && (e.hidden || e.onBus) ? 'No ' + (c.mode === 'de metrô' ? 'metrô' : 'ônibus') + ', ' + c.why : c.why.charAt(0).toUpperCase() + c.why.slice(1) + ' ' + c.mode); }
     else status = c.at === c.home ? 'Em casa' : c.at === c.work ? (c.kind === 'estud' ? 'Na escola' : 'Trabalhando') : 'Em ' + bLabel(c.at);
-    return { id: c.id, name: c.name, kind: c.kind, home: ref(c.home), work: ref(c.work), goal: ref(c.goal), status, day: ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'][dayN % 7], hasCar: !!c.car, moving: c.st === 'go', pos: p, following: followId === c.id };
+    return { id: c.id, name: c.name, kind: c.kind, home: ref(c.home), work: ref(c.work), goal: ref(c.goal), status, day: ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'][dayN % 7], hasCar: !!c.car, moving: c.st === 'go', pos: p, following: followId === c.id, like: LIKE_TXT[c.like] || '', fun: Math.round((c.need ? c.need.fun : 0) * 100), shop: Math.round((c.need ? c.need.shop : 0) * 100) };
   }
   function followCit(id) { followId = id === undefined || id === null ? -1 : id; }
   function citStats() { const o = { n: cits.length, go: 0, car: 0, home: 0, work: 0, out: 0 }; for (const c of cits) { if (c.st === 'go') { o.go++; if (c.mode === 'de carro') o.car++; } else if (c.at === c.home) o.home++; else if (c.at === c.work) o.work++; else o.out++; } return o; }
@@ -6840,8 +6879,8 @@ const R3 = (function () {
   }
 
   /* ---------- céu / luz ---------- */
-  const SKY = { night: [0.13, 0.17, 0.33], dusk: [0.95, 0.62, 0.42], day: [0.65, 0.83, 1.0] };
-  const HEMI_SKY = { night: [0.42, 0.48, 0.7], dusk: [0.9, 0.6, 0.5], day: [0.81, 0.9, 1.0] };
+  const SKY = { night: [0.2, 0.26, 0.46], dusk: [0.95, 0.62, 0.42], day: [0.65, 0.83, 1.0] };
+  const HEMI_SKY = { night: [0.62, 0.68, 0.88], dusk: [0.9, 0.6, 0.5], day: [0.81, 0.9, 1.0] };
   function skyMix(s) {
     if (s <= -0.45) return ['night', 'night', 0];
     if (s <= 0) return ['night', 'dusk', (s + 0.45) / 0.45];
@@ -6859,14 +6898,14 @@ const R3 = (function () {
     { const mist = Math.max(rk, 0.85 * clamp((tod - 0.2) / 0.03, 0, 1) * clamp((0.3 - tod) / 0.04, 0, 1)); const cd = cam.dist || 20; scene.fog.near = lerp(80, 26, mist) + cd * 0.9; scene.fog.far = lerp(230, 100, mist) + cd * 1.7; }
     const hs = lerpC(HEMI_SKY[a], HEMI_SKY[b], t);
     hemi.color.setRGB(hs[0], hs[1], hs[2]);
-    hemi.intensity = lerp(0.62, 0.66, clamp((s + 0.45) / 0.8, 0, 1)) * (1 - rk * 0.25) * (pixelMode ? 1.3 : 1);
+    hemi.intensity = lerp(0.8, 0.66, clamp((s + 0.45) / 0.8, 0, 1)) * (1 - rk * 0.25) * (pixelMode ? 1.3 : 1);
     const sx = Math.sin(ang) * 0.9, sy = s, sz = 0.45;
     if (s > 0.02) {
       sunCol.setRGB(1, lerp(0.7, 0.96, clamp(s / 0.4, 0, 1)), lerp(0.45, 0.88, clamp(s / 0.4, 0, 1)));
       sun.color.copy(sunCol); sun.intensity = Math.pow(s, 0.6) * 1.15 * (1 - rk * 0.6);
       sun.position.set(cam.tx + sx * 80, sy * 80, cam.tz + sz * 80);
     } else {
-      sun.color.copy(moonCol); sun.intensity = 0.5;
+      sun.color.copy(moonCol); sun.intensity = 0.72;
       sun.position.set(cam.tx - sx * 80, Math.max(0.2, -sy) * 80, cam.tz - sz * 80);
     }
     sun.target.position.set(cam.tx, 0, cam.tz);
@@ -6874,9 +6913,9 @@ const R3 = (function () {
     { const m = ((city.month || 1) - 1) % 12, SEA = [[1, 1, 1], [1, 1, 1], [1.05, 0.99, 0.86], [1.1, 0.97, 0.76], [1.08, 0.96, 0.78], [1.0, 0.97, 0.86], [0.96, 0.97, 0.9], [0.97, 0.98, 0.9], [0.95, 1.04, 0.93], [0.93, 1.07, 0.92], [0.95, 1.05, 0.94], [0.98, 1.02, 0.97]][m]; terrainMat.color.r += (SEA[0] - terrainMat.color.r) * 0.02; terrainMat.color.g += (SEA[1] - terrainMat.color.g) * 0.02; terrainMat.color.b += (SEA[2] - terrainMat.color.b) * 0.02; }
     // a cidade vai dormindo: das 21h30 à meia-noite as janelas apagam uma a uma (cada uma tem a sua hora); antes do amanhecer voltam a acender
     { const lt = tod < 0.5 ? tod + 1 : tod; sleepU.value = 0.9 * clamp((lt - 0.89) / 0.11, 0, 1) * clamp((1.27 - lt) / 0.06, 0, 1); buildingMat.emissiveIntensity = nightK * 1.25; }
-    if (spriteMat) spriteMat.uniforms.uLight.value.set(lerp(1, 0.4, nightK) * (1 - rk * 0.15), lerp(1, 0.45, nightK) * (1 - rk * 0.15), lerp(1, 0.68, nightK) * (1 - rk * 0.1));
+    if (spriteMat) spriteMat.uniforms.uLight.value.set(lerp(1, 0.58, nightK) * (1 - rk * 0.15), lerp(1, 0.62, nightK) * (1 - rk * 0.15), lerp(1, 0.8, nightK) * (1 - rk * 0.1));
     const wk = clamp((s + 0.45) / 0.8, 0, 1);
-    waterMat.color.setRGB(lerp(0.08, 0.25, wk), lerp(0.14, 0.56, wk), lerp(0.3, 0.84, wk));
+    waterMat.color.setRGB(lerp(0.13, 0.25, wk), lerp(0.24, 0.56, wk), lerp(0.42, 0.84, wk));
     { const sk = lerp(0.22, 1, wk); waterMat.specular.setRGB(0.435 * sk, 0.56 * sk, 0.66 * sk); }
     lampHead.material.color.setRGB(lerp(0.45, 1.0, nightK), lerp(0.45, 0.9, nightK), lerp(0.47, 0.6, nightK));
     lampGlow.material.opacity = nightK * 0.36;
@@ -7253,7 +7292,7 @@ const R3 = (function () {
 
   return { init, resize, setCity, setStyle, setShadows, setQuality, frame, pickTile, setCursor, setRect, setOverlay, pan, rotate, zoom, centerOn, getCam, setCam,
     setMode, canStartAt, setInput, addLook, getSpeedKmh, getPlayerTile, takeTravel, capture, getMode: () => mode,
-    setGhost, setCoverage, setTiles, setRain, getRain: () => weather.rain, agentCounts: () => ({ vehicles: agents.length, people: peds.length }), debugZoom: v => { minDist = v; }, carSpots: () => agents.filter(a => a.px !== undefined).map(a => [a.px, a.pz, a.spec]), debugPark: n => { const L = refreshLists(-99); lists = null; for (const pk of L.parks) for (let k = 0; k < (n || 4); k++) { const c = newPed([pk.r, pk.r], 'park', null, pk.b, L.res[0] || null); if (k % 2 && pk.b.kind === 'playground') { c.kid = true; c.size = 0.65; } c.state = 'act'; c.lx = pk.b.x - HW + 0.2 + Math.random() * 0.6; c.lz = pk.b.z - HH + 0.2 + Math.random() * 0.6; c.act = pickActivity(c, pk.b); peds.push(c); } return L.parks.map(p => [p.b.kind, p.b.x, p.b.z]).concat(L.stadiums.map(p => ['stadium', p.b.x, p.b.z])); }, trafficStats: () => { let st = 0, mv = 0, blk = 0; for (const a of agents) { if (a.state === 'wait' || a.state === 'parked') continue; if ((a.v || 0) < 0.05) { st++; if ((a.block || 0) > 2) blk++; } else mv++; } const acts = {}; for (const c of peds) { const k = c.state === 'act' ? c.act.kind : c.state; acts[k] = (acts[k] || 0) + 1; } for (const a of agents) if (a.pass && a.pass.length) acts.onbus = (acts.onbus || 0) + a.pass.length; let ov = 0; const live = agents.filter(a => a.px !== undefined && a.state !== 'arrive' && a.state !== 'curb' && !(a.fadeIn < 0.9)); acts.curb = agents.filter(a => a.state === 'curb').length; acts.cits = citStats(); { const e = entryIdx(), ty = {}; let fromE = 0; for (const a of agents) { const k = a.type + ':' + a.state; ty[k] = (ty[k] || 0) + 1; if (a.state === 'go' && a.path[0] === e) fromE++; } acts.types = ty; acts.fromEntry = fromE; } acts.signals = signals.length; acts.pedHold = peds.filter(c => c.holdT > 0).length; acts.pedCross = peds.filter(c => c.crossK > 0).length; for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) { const a = live[i], o = live[j], dx = o.px - a.px, dz = o.pz - a.pz, hx = Math.sin(a.rotY), hz = Math.cos(a.rotY), al = Math.abs(dx * hx + dz * hz), sd = Math.abs(dx * hz - dz * hx); if (al < (vLen(a) + vLen(o)) / 2 * 0.8 && sd < 0.14) { ov++; (acts.pairs = acts.pairs || []).push([a, o].map(q => `${q.type}/${q.state}/s${q.seg}of${q.path.length}/t${q.t.toFixed(2)}/v${(q.v || 0).toFixed(2)}/g${q.ghost > 0 ? 1 : 0}/f${q.force > 0 ? 1 : 0}/blk${(q.blockAll || 0).toFixed(0)}/L${q.lane}/r${city.road[q.path[q.seg]]}/${q.path[q.seg]}>${q.path[q.seg + 1]}`).join('  |  ')); } } acts.overlaps = ov; acts.why = {}; for (const a of agents) if ((a.v || 0) < 0.05 && a.state !== 'wait' && a.state !== 'parked') acts.why[a.why || '?'] = (acts.why[a.why || '?'] || 0) + 1; acts.ghosts = agents.filter(a => a.ghost > 0).length; acts.lanes = [agents.filter(a => a.lane === 0).length, agents.filter(a => a.lane === 1).length]; const L = lists || {}; acts.withRide = peds.filter(c => c.ride).length; acts.buses = agents.filter(a => a.spec === 'bus').length; acts.stops = (L.busStops || []).length; acts.metros = (L.metros || []).length; acts.long = peds.filter(c => c.path.length > rideMin).length; return { cars: agents.length, moving: mv, stopped: st, blocked: blk, peds: peds.length, acts }; }, poseTest: (side, ped) => { const L = refreshLists(-99); lists = null; let best = null; for (let k = 0; k < 40 && L.res.length > 1; k++) { const p = bfsPath(rnd(L.res).r, rnd(L.jobs.length ? L.jobs : L.res).r); if (!p || p.length < 4) continue; let turns = 0; for (let q = 2; q < p.length; q++) if (p[q] - p[q - 1] !== p[q - 1] - p[q - 2]) turns++; if (!best || turns > best.turns) best = { p, turns }; } if (!best) return null; const c = { path: best.p, seg: 0, t: 0, speed: 1, state: 'go' }; let last = null, maxStep = 0, maxRot = 0, n = 0, minStep = 9; for (;;) { const q = agentPose(c, side, 0.01, !ped); if (q === 'end' || !q || n++ > 20000) break; if (last) { minStep = Math.min(minStep, Math.hypot(q.x - last.x, q.z - last.z)); maxStep = Math.max(maxStep, Math.hypot(q.x - last.x, q.z - last.z)); let dr = Math.abs(q.rot - last.rot); if (dr > Math.PI) dr = 2 * Math.PI - dr; maxRot = Math.max(maxRot, dr); } last = q; } return { turns: best.turns, len: best.p.length, minStep: +minStep.toFixed(4), maxStep: +maxStep.toFixed(4), maxRotDeg: +(maxRot * 57.3).toFixed(1) }; }, debugStep: (dt, n, rm) => { if (rm) rideMin = rm; for (let k = 0; k < n; k++) updateAgents(dt); }, debugPath: (p, n) => { for (let k = 0; k < (n || 3); k++) { const a = addAgent(k % 3 === 2 ? 'truck' : 'car', k % 2 ? p.slice().reverse() : p); if (a) { a.seg = 1 + k; a.t = 0.3; a.fadeIn = 1; } const c = newPed(k % 2 ? p : p.slice().reverse(), 'visit', null, null, null); c.seg = 1 + k; c.t = 0.6; peds.push(c); } updateAgents(0.001); return agents.length + '/' + peds.length; }, hubStep: (dt, n) => { for (let i = 0; i < n; i++) updateHubs(dt, i * dt); return [...hubs.values()].map(h => ({ k: h.kind, phase: h.phase, s: h.s && +h.s.toFixed(1), L: h.L && +h.L.toFixed(1), off: h.off, n: h.pts && h.pts.length, cruise: h.cruise, x: h.x, z: h.z, ox: h.ox, oz: h.oz, wd: h.x !== undefined && city.terrain[Math.floor(h.z + HH) * W + Math.floor(h.x + HW)], wo: h.ox !== undefined && city.terrain[Math.floor(h.oz + HH) * W + Math.floor(h.ox + HW)], TW: Sim.T.WATER })); }, pickCit, citInfo, followCit, citStats, sigSpots: () => signals.map(g => [g.x, g.z]), fireworks, pedSpots: () => peds.filter(c => c.px !== undefined).map(c => [c.px, c.pz]), debugBike: (p, n) => { for (let k = 0; k < n; k++) { const c = newPed(k % 2 ? p.slice().reverse() : p, 'visit', null, null, null); c.bike = new THREE.Color(rnd(BIKES)); c.speed *= 2.6; c.lat = 0.465; c.seg = k % (p.length - 2); c.t = 0.5; peds.push(c); } return peds.length; }, heliSpots: () => helis.map(h => [+h.x.toFixed(2), +h.y.toFixed(2), +h.z.toFixed(2), h.phase]), heliPads: () => { const o = []; for (const [, m] of bmeta) if (m && m.pads) o.push(...m.pads); return o; }, debugHeli: (n, adv) => { for (let k = 0; k < (n || 1); k++) updateHelis(0.016, true); for (let k = 0; k < (adv || 0); k++) updateHelis(0.05); return helis.map(h => [+h.x.toFixed(1), +h.y.toFixed(2), +h.z.toFixed(1), h.phase, h.pad.kind]); }, festInfo: () => ({ carts: [...carts.values()].map(c => [+c.g.position.x.toFixed(2), +c.g.position.z.toFixed(2), c.open]), lights: xmasPts.length, xmas: xmasOn }), bikeSpots: () => peds.filter(c => c.bike && c.px !== undefined).map(c => [c.px, c.pz, c.state]),
+    setGhost, setCoverage, setTiles, setRain, getRain: () => weather.rain, agentCounts: () => ({ vehicles: agents.length, people: peds.length }), debugZoom: v => { minDist = v; }, carSpots: () => agents.filter(a => a.px !== undefined).map(a => [a.px, a.pz, a.spec]), debugPark: n => { const L = refreshLists(-99); lists = null; for (const pk of L.parks) for (let k = 0; k < (n || 4); k++) { const c = newPed([pk.r, pk.r], 'park', null, pk.b, L.res[0] || null); if (k % 2 && pk.b.kind === 'playground') { c.kid = true; c.size = 0.65; } c.state = 'act'; c.lx = pk.b.x - HW + 0.2 + Math.random() * 0.6; c.lz = pk.b.z - HH + 0.2 + Math.random() * 0.6; c.act = pickActivity(c, pk.b); peds.push(c); } return L.parks.map(p => [p.b.kind, p.b.x, p.b.z]).concat(L.stadiums.map(p => ['stadium', p.b.x, p.b.z])); }, trafficStats: () => { let st = 0, mv = 0, blk = 0; for (const a of agents) { if (a.state === 'wait' || a.state === 'parked') continue; if ((a.v || 0) < 0.05) { st++; if ((a.block || 0) > 2) blk++; } else mv++; } const acts = {}; for (const c of peds) { const k = c.state === 'act' ? c.act.kind : c.state; acts[k] = (acts[k] || 0) + 1; } for (const a of agents) if (a.pass && a.pass.length) acts.onbus = (acts.onbus || 0) + a.pass.length; let ov = 0; const live = agents.filter(a => a.px !== undefined && a.state !== 'arrive' && a.state !== 'curb' && !(a.fadeIn < 0.9)); acts.curb = agents.filter(a => a.state === 'curb').length; acts.cits = citStats(); { const e = entryIdx(), ty = {}; let fromE = 0; for (const a of agents) { const k = a.type + ':' + a.state; ty[k] = (ty[k] || 0) + 1; if (a.state === 'go' && a.path[0] === e) fromE++; } acts.types = ty; acts.fromEntry = fromE; } acts.signals = signals.length; acts.pedHold = peds.filter(c => c.holdT > 0).length; acts.pedCross = peds.filter(c => c.crossK > 0).length; for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) { const a = live[i], o = live[j], dx = o.px - a.px, dz = o.pz - a.pz, hx = Math.sin(a.rotY), hz = Math.cos(a.rotY), al = Math.abs(dx * hx + dz * hz), sd = Math.abs(dx * hz - dz * hx); if (al < (vLen(a) + vLen(o)) / 2 * 0.8 && sd < 0.14) { ov++; (acts.pairs = acts.pairs || []).push([a, o].map(q => `${q.type}/${q.state}/s${q.seg}of${q.path.length}/t${q.t.toFixed(2)}/v${(q.v || 0).toFixed(2)}/g${q.ghost > 0 ? 1 : 0}/f${q.force > 0 ? 1 : 0}/blk${(q.blockAll || 0).toFixed(0)}/L${q.lane}/r${city.road[q.path[q.seg]]}/${q.path[q.seg]}>${q.path[q.seg + 1]}`).join('  |  ')); } } acts.overlaps = ov; acts.why = {}; for (const a of agents) if ((a.v || 0) < 0.05 && a.state !== 'wait' && a.state !== 'parked') acts.why[a.why || '?'] = (acts.why[a.why || '?'] || 0) + 1; acts.ghosts = agents.filter(a => a.ghost > 0).length; acts.lanes = [agents.filter(a => a.lane === 0).length, agents.filter(a => a.lane === 1).length]; const L = lists || {}; acts.withRide = peds.filter(c => c.ride).length; acts.buses = agents.filter(a => a.spec === 'bus').length; acts.stops = (L.busStops || []).length; acts.metros = (L.metros || []).length; acts.long = peds.filter(c => c.path.length > rideMin).length; return { cars: agents.length, moving: mv, stopped: st, blocked: blk, peds: peds.length, acts }; }, poseTest: (side, ped) => { const L = refreshLists(-99); lists = null; let best = null; for (let k = 0; k < 40 && L.res.length > 1; k++) { const p = bfsPath(rnd(L.res).r, rnd(L.jobs.length ? L.jobs : L.res).r); if (!p || p.length < 4) continue; let turns = 0; for (let q = 2; q < p.length; q++) if (p[q] - p[q - 1] !== p[q - 1] - p[q - 2]) turns++; if (!best || turns > best.turns) best = { p, turns }; } if (!best) return null; const c = { path: best.p, seg: 0, t: 0, speed: 1, state: 'go' }; let last = null, maxStep = 0, maxRot = 0, n = 0, minStep = 9; for (;;) { const q = agentPose(c, side, 0.01, !ped); if (q === 'end' || !q || n++ > 20000) break; if (last) { minStep = Math.min(minStep, Math.hypot(q.x - last.x, q.z - last.z)); maxStep = Math.max(maxStep, Math.hypot(q.x - last.x, q.z - last.z)); let dr = Math.abs(q.rot - last.rot); if (dr > Math.PI) dr = 2 * Math.PI - dr; maxRot = Math.max(maxRot, dr); } last = q; } return { turns: best.turns, len: best.p.length, minStep: +minStep.toFixed(4), maxStep: +maxStep.toFixed(4), maxRotDeg: +(maxRot * 57.3).toFixed(1) }; }, debugStep: (dt, n, rm) => { if (rm) rideMin = rm; for (let k = 0; k < n; k++) updateAgents(dt); }, debugPath: (p, n) => { for (let k = 0; k < (n || 3); k++) { const a = addAgent(k % 3 === 2 ? 'truck' : 'car', k % 2 ? p.slice().reverse() : p); if (a) { a.seg = 1 + k; a.t = 0.3; a.fadeIn = 1; } const c = newPed(k % 2 ? p : p.slice().reverse(), 'visit', null, null, null); c.seg = 1 + k; c.t = 0.6; peds.push(c); } updateAgents(0.001); return agents.length + '/' + peds.length; }, hubStep: (dt, n) => { for (let i = 0; i < n; i++) updateHubs(dt, i * dt); return [...hubs.values()].map(h => ({ k: h.kind, phase: h.phase, s: h.s && +h.s.toFixed(1), L: h.L && +h.L.toFixed(1), off: h.off, n: h.pts && h.pts.length, cruise: h.cruise, x: h.x, z: h.z, ox: h.ox, oz: h.oz, wd: h.x !== undefined && city.terrain[Math.floor(h.z + HH) * W + Math.floor(h.x + HW)], wo: h.ox !== undefined && city.terrain[Math.floor(h.oz + HH) * W + Math.floor(h.ox + HW)], TW: Sim.T.WATER })); }, pickCit, citInfo, followCit, citStats, sigSpots: () => signals.map(g => [g.x, g.z]), fireworks, pedSpots: () => peds.filter(c => c.px !== undefined).map(c => [c.px, c.pz]), debugBike: (p, n) => { for (let k = 0; k < n; k++) { const c = newPed(k % 2 ? p.slice().reverse() : p, 'visit', null, null, null); c.bike = new THREE.Color(rnd(BIKES)); c.speed *= 2.6; c.lat = 0.465; c.seg = k % (p.length - 2); c.t = 0.5; peds.push(c); } return peds.length; }, heliSpots: () => helis.map(h => [+h.x.toFixed(2), +h.y.toFixed(2), +h.z.toFixed(2), h.phase]), heliPads: () => { const o = []; for (const [, m] of bmeta) if (m && m.pads) o.push(...m.pads); return o; }, debugHeli: (n, adv) => { for (let k = 0; k < (n || 1); k++) updateHelis(0.016, true); for (let k = 0; k < (adv || 0); k++) updateHelis(0.05); return helis.map(h => [+h.x.toFixed(1), +h.y.toFixed(2), +h.z.toFixed(1), h.phase, h.pad.kind]); }, festInfo: () => ({ carts: [...carts.values()].map(c => [+c.g.position.x.toFixed(2), +c.g.position.z.toFixed(2), c.open]), lights: xmasPts.length, xmas: xmasOn }), citDebug: () => { const o = { log: citLog, n: cits.length, purp: {}, like: {}, at: {} }; for (const c of cits) { o.like[c.like] = (o.like[c.like] || 0) + 1; o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] = (o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] || 0) + 1; } o.tod = +tod.toFixed(2); o.day = dayN; return o; }, bikeSpots: () => peds.filter(c => c.bike && c.px !== undefined).map(c => [c.px, c.pz, c.state]),
     trafDiag: reset => { const o = { n: 0, stuck: 0, why: {}, kinds: {}, ctx: {}, ev: Object.assign({}, tEv), sigAdj: 0 };
       for (let i = 0; i < N; i++) if (isSignal(i)) { const x = i % W; for (const j of [i + 1, i + W]) if (j < N && (j !== i + 1 || x < W - 1) && isSignal(j) && city.roadConn(i, j)) o.sigAdj++; }
       for (const a of agents) { if (a.state !== 'go' && a.state !== 'return') continue; o.n++; if ((a.v || 0) >= 0.05 || (a.blockAll || 0) < 6) continue; o.stuck++;
@@ -7451,7 +7490,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":48,"date":"2026-11-28","notes":["Banho de mar: em dia de sol, parte de quem vai à orla entra na água para nadar, e as crianças pulam onda na beirinha.","Novas leis municipais: 🚲 Incentivo à bicicleta (bem mais ciclistas e 10% menos carros), ♻️ Coleta seletiva (o lixo incomoda a metade) e 🎭 Agenda cultural (shows com fogos à noite nas praças e na orla, +30% de turistas, +2 de felicidade).","Natal: em dezembro as praças ganham árvore de Natal com estrela e luzinhas coloridas que piscam (mais bonitas à noite)."]};
+  const APP_VERSION = {"v":49,"date":"2026-11-28","notes":["Noites mais claras: céu, luz ambiente, lua e água mais iluminados (continua com cara de noite).","Moradores mais espertos: cada um tem um gosto (praia, parques, compras, cultura, esporte ou sair à noite) e vontades de passear e de fazer compras que crescem com o tempo; escolhem lugares perto de casa, almoçam perto do trabalho, fogem do parque e da praia na chuva (e pegam carro, táxi ou ônibus), e quem gosta de noite sai mais tarde. O painel do morador mostra o gosto e as vontades.","Banho de mar: em dia de sol, parte de quem vai à orla entra na água para nadar, e as crianças pulam onda na beirinha.","Novas leis municipais: 🚲 Incentivo à bicicleta (bem mais ciclistas e 10% menos carros), ♻️ Coleta seletiva (o lixo incomoda a metade) e 🎭 Agenda cultural (shows com fogos à noite nas praças e na orla, +30% de turistas, +2 de felicidade)."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -8171,6 +8210,8 @@ const Snd = (function () {
     const parts = [`<p class="sub">${role}${q.hasCar ? ' · tem carro' : ' · anda a pé, de ônibus, metrô e táxi'} · hoje é ${q.day}</p>`];
     parts.push(`<div class="row"><span>Agora</span><b>${q.status}</b></div>`);
     if (q.goal) parts.push(`<div class="row"><span>Destino</span><b>${q.goal.label}</b></div>`);
+    if (q.like) parts.push(`<div class="row"><span>Gosta de</span><b>${q.like}</b></div>`);
+    parts.push(`<div class="row"><span>Vontade de</span><b>passear ${q.fun}% · compras ${q.shop}%</b></div>`);
     parts.push(`<div class="row"><span>Mora em</span><b>${q.home.label}</b></div>`);
     if (q.work) parts.push(`<div class="row"><span>${q.kind === 'estud' ? 'Estuda em' : 'Trabalha em'}</span><b>${q.work.label}</b></div>`);
     parts.push(`<div class="actions"><button class="btn ${q.following ? '' : 'ghost'}" data-follow>${q.following ? '👁 Seguindo' : '👁 Seguir'}</button><button class="btn ghost" data-home>Ver casa</button>${q.work ? '<button class="btn ghost" data-work>Ver ' + (q.kind === 'estud' ? 'escola' : 'trabalho') + '</button>' : ''}</div>`);
