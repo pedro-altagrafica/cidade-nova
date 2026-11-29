@@ -374,7 +374,7 @@ const Sim = (function () {
   const ZK = ['', 'R', 'C', 'I'];
   const MONTH_STEPS = 10;
   const GROWTH_P = 0.065;
-  const COV_KINDS = ['police', 'fire', 'school', 'university', 'hospital', 'park', 'bus', 'metro', 'garbage', 'stadium', 'parking'];
+  const COV_KINDS = ['police', 'fire', 'school', 'university', 'hospital', 'park', 'bus', 'metro', 'garbage', 'stadium', 'parking', 'cargo'];
 
   const ROADS = {
     1: { name: 'Rua', cost: 10, upkeep: 1, cap: 100, bridge: 60 },
@@ -464,6 +464,7 @@ const Sim = (function () {
     bus:      { name: 'Ponto de ônibus',   cost: 400,   upkeep: 30,  size: 1, cat: 'services', cov: 'bus',        radius: 7,  needRoad: true, unlock: 300,  desc: 'Tira carros das ruas num raio de 7 quadras.' },
     metro:    { name: 'Estação de metrô',  cost: 6000,  upkeep: 400, size: 2, cat: 'services', cov: 'metro',      radius: 12, needRoad: true, unlock: 3000, desc: 'Reduz muito o trânsito e valoriza a região.' },
     landfill: { name: 'Aterro sanitário',  cost: 1800,  upkeep: 120, size: 2, cat: 'services', cov: 'garbage',    radius: 14, pollution: 0.6, pollRadius: 5, needRoad: true, unlock: 400, desc: 'Recolhe o lixo, mas polui os vizinhos.' },
+    cargo:    { name: 'Terminal de carga',  cost: 6000,  upkeep: 150, size: 2, cat: 'services', cov: 'cargo',      radius: 16, needRoad: true, unlock: 1200, desc: 'Trem de carga leva e traz a produção das indústrias por perto: elas rendem 20% mais e menos caminhões passam pela cidade.' },
     recycling:{ name: 'Reciclagem',        cost: 4500,  upkeep: 220, size: 2, cat: 'services', cov: 'garbage',    radius: 16, needRoad: true, unlock: 2000, desc: 'Recolhe o lixo sem poluir.' },
     // lazer e decoração
     park:     { name: 'Parque',            cost: 250,   upkeep: 15,  size: 1, cat: 'leisure',  cov: 'park', radius: 4, covW: 1,   deco: true, desc: 'Felicidade e valor do terreno para os vizinhos.' },
@@ -567,6 +568,19 @@ const Sim = (function () {
     { id: 'play', txt: 'quer um parquinho para as crianças', kinds: ['playground'], r: 6, tool: 'playground', cat: 'leisure', min: 300 },
   ];
   const TITLE_PRIZE = [0, 1500, 4000, 8000, 15000, 25000, 50000];
+  // leis de bairro e especialização da indústria (como os distritos do Cities: Skylines)
+  const HOOD_LAWS = {
+    verde: { ic: '🌳', name: 'Bairro verde', desc: 'Casas +5 de felicidade e a indústria do bairro polui 40% menos; os prédios param no nível 2.', per: 2 },
+    noite: { ic: '🌙', name: 'Vida noturna', desc: 'Lojas do bairro vendem 25% mais; as casas ficam um pouco menos felizes com o barulho (−3).', per: 0 },
+    seguro: { ic: '🚓', name: 'Vizinhança segura', desc: 'Ronda reforçada: o crime pesa 40% menos no bairro.', per: 3 },
+    historico: { ic: '🏛️', name: 'Bairro histórico', desc: 'Preserva o bairro como está (os prédios não sobem) e atrai turistas.', per: 0 },
+  };
+  const HOOD_IND = {
+    agro: { ic: '🌾', name: 'Agronegócio', desc: 'Silos e celeiros: polui 60% menos, rende 10% menos.', pol: 0.4, inc: 0.9 },
+    madeira: { ic: '🪵', name: 'Madeireira', desc: 'Pátios de toras e serrarias: polui 20% menos, rende 10% mais.', pol: 0.8, inc: 1.1 },
+    petroleo: { ic: '🛢️', name: 'Petróleo', desc: 'Tanques e refinarias: rende 45% mais, mas polui 50% mais.', pol: 1.5, inc: 1.45 },
+    tech: { ic: '💻', name: 'Tecnologia', desc: 'Fábricas limpas de vidro e painéis solares: polui 80% menos e rende 30% mais. Libera com 2.000 habitantes.', pol: 0.2, inc: 1.3, min: 2000 },
+  };
   const cnt = (c, k) => c.buildings.reduce((a, b) => a + (b.kind === k ? 1 : 0), 0);
   const MISSIONS = [
     { id: 'm1', title: 'Primeiros moradores', desc: 'Chegue a 50 habitantes.', reward: 1500, check: c => ({ cur: c.stats.pop, goal: 50, unit: 'habitantes' }) },
@@ -1149,7 +1163,7 @@ const Sim = (function () {
       this.indNear.fill(0);
       for (const b of this.buildings) {
         if (b.kind === 'I' && !b.abandoned) {
-          emit(b.x + 0.5, b.z + 0.5, [0.45, 0.75, 0.3][b.level - 1] * (0.3 + 0.7 * b.occ), 3 + b.level);
+          { const sp = this.hoodInd(b); emit(b.x + 0.5, b.z + 0.5, [0.45, 0.75, 0.3][b.level - 1] * (0.3 + 0.7 * b.occ) * (sp ? sp.pol : 1) * (this.hoodLaw(b, 'verde') ? 0.6 : 1), 3 + b.level); }
           for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
             const nx = b.x + dx, nz = b.z + dz; if (this.inb(nx, nz)) this.indNear[nz * W + nx] = 1;
           }
@@ -1268,7 +1282,7 @@ const Sim = (function () {
         }
       }
       this.stats.congestion = roads ? congested / roads : 0;
-      this.commutePaths = [...cache.values()].filter(p => p && p.length > 3);
+      this.commutePaths = [...cache.values()].filter(p => p && p.length > 1);
     }
 
     /* --- felicidade --- */
@@ -1283,12 +1297,14 @@ const Sim = (function () {
       if (b.kind === 'R') {
         add('Polícia', cv('police') * 12); add('Bombeiros', cv('fire') * 8); add('Escola', cv('school') * 14); add('Hospital', cv('hospital') * 14);
         add('Universidade', cv('university') * 6); add('Parques', cv('park') * 12); add('Estádio', cv('stadium') * 8); add('Ônibus', cv('bus') * 3); add('Metrô', cv('metro') * 6);
-        add('Poluição', -pol * 35); add('Impostos', taxF); add('Desemprego', -s.unemp * 20); add('Trânsito', -traf * 16); add('Criminalidade', -crime * 12); add('Lixo', garbage * 10);
+        add('Poluição', -pol * 35); add('Impostos', taxF); add('Desemprego', -s.unemp * 20); add('Trânsito', -traf * 16); add('Criminalidade', -crime * 12 * (this.hoodLaw(b, 'seguro') ? 0.6 : 1)); add('Lixo', garbage * 10);
         if (this.waterDist[i] <= 2) add('Vista para a água', 5);
         if (s.pop >= 500 && this.isUnlocked('school') && cv('school') < 0.05) add('Sem escola por perto', -7);
         if (s.pop >= 1200 && this.isUnlocked('hospital') && cv('hospital') < 0.05) add('Sem hospital por perto', -7);
         if (this.policies.green) add('Bairros verdes', 4);
         if (this.policies.culture) add('Agenda cultural', 2);
+        if (this.hoodLaw(b, 'verde')) add('Bairro verde', 5);
+        if (this.hoodLaw(b, 'noite')) add('Barulho da vida noturna', -3);
         if (this.hoodJoy && this.hoodJoy.some(j => Math.abs(j.x - b.x) <= 8 && Math.abs(j.z - b.z) <= 8)) add('Pedido do bairro atendido', 6);
         for (const a of this.buildings) if (a.kind === 'airport' && !(a.cons > 0)) { const d = Math.hypot(b.x - (a.x + 2), b.z - (a.z + 2)); if (d < 9) add('Barulho do aeroporto', -Math.min(12, (9 - d) * 2)); }
         if (b.level === 3) add('Adensamento', -3);
@@ -1346,6 +1362,7 @@ const Sim = (function () {
       const mayEvolve = b => {
         const d = dn[b.kind], tot = d.n[0] + d.n[1] + d.n[2], to = b.level + 1, dv = this.dens[this.idx(b.x, b.z)];
         if (dv === 1) return false;                                                     // zona de baixa densidade: fica casa / lojinha
+        if (this.hoodLaw(b, 'historico') || (to === 3 && this.hoodLaw(b, 'verde'))) return false;
         if (dv === 2) {                                                                 // alta densidade: sobe logo que a cidade deixa
           if (denseLeft <= 0) return false;
           if (s.pop < (to === 2 ? 300 : 1500)) return false;
@@ -1571,14 +1588,15 @@ const Sim = (function () {
         const i = this.idx(b.x, b.z);
         const cap = zs.cap[b.level - 1] * AM(b) * b.occ;
         if (b.kind === 'R') incBy.R += cap * 1.7 * k;
-        else if (b.kind === 'C') incBy.C += cap * 3.0 * k * (0.5 + this.landValue[i]) * (1 - 0.25 * this.trafficNear[i]) * (1 - 0.2 * (b.crime || 0));
-        else incBy.I += cap * 2.2 * k * (b.level === 3 ? 1.5 : 1) * (this.policies.industry ? 0.8 : 1);
+        else if (b.kind === 'C') incBy.C += cap * 3.0 * k * (0.5 + this.landValue[i]) * (1 - 0.25 * this.trafficNear[i]) * (1 - 0.2 * (b.crime || 0) * (this.hoodLaw(b, 'seguro') ? 0.6 : 1)) * (this.hoodLaw(b, 'noite') ? 1.25 : 1);
+        else { const sp = this.hoodInd(b); incBy.I += cap * 2.2 * k * (b.level === 3 ? 1.5 : 1) * (this.policies.industry ? 0.8 : 1) * (sp ? sp.inc : 1) * (1 + 0.2 * Math.min(1, this.cov.cargo[i])); }
       }
       const hub = this.hubs();
       incBy.P = hub.port ? incBy.I * 0.2 : 0;
       // turistas: vêm pelas atrações; aeroporto e porto trazem mais gente; cidade infeliz espanta
       const mood = clamp((s.happy || 50) / 60, 0.5, 1.3);
-      s.tourists = Math.round(hub.tour * 12 * (1 + (hub.airport ? 1 : 0) + (hub.port ? 0.2 : 0) + (hub.cruise ? 0.6 : 0)) * mood * (this.policies.culture ? 1.3 : 1));
+      let hist = 0; if (this.hoods) for (const kk in this.hoods) if (this.hoods[kk].laws && this.hoods[kk].laws.historico) hist++;
+      s.tourists = Math.round((hub.tour + hist * 2) * 12 * (1 + (hub.airport ? 1 : 0) + (hub.port ? 0.2 : 0) + (hub.cruise ? 0.6 : 0)) * mood * (this.policies.culture ? 1.3 : 1));
       incBy.T = (hub.airport ? (300 + s.pop * 0.06) * mood : 0) + s.tourists * 0.75;
       const expBy = {};
       for (const b of this.buildings) {
@@ -1588,6 +1606,7 @@ const Sim = (function () {
       }
       let law = 0; for (const k in POLICIES) if (this.policies[k]) law += this.policyCost(k);
       if (law) expBy['Leis municipais'] = Math.round(law);
+      if (this.hoods) { let hl = 0; const cnt = {}; for (const b of this.buildings) if (ZSTAT[b.kind]) { const kk = this.hoodKey(b.x, b.z); cnt[kk] = (cnt[kk] || 0) + 1; } for (const kk in this.hoods) { const h = this.hoods[kk]; for (const l in h.laws || {}) if (h.laws[l] && HOOD_LAWS[l]) hl += HOOD_LAWS[l].per * (cnt[kk] || 0); } if (hl) expBy['Leis de bairro'] = Math.round(hl); }
       if (this.roadNearDirty) this.recomputeRoadNear();
       if (s.roads - s.avenues) expBy['Ruas'] = (s.roads - s.avenues) * ROADS[1].upkeep;
       if (s.avenues) expBy['Avenidas'] = s.avenues * ROADS[2].upkeep;
@@ -1701,10 +1720,28 @@ const Sim = (function () {
         const opts = REQS.filter(R => (!R.min || s.pop >= R.min) && (DEFS[R.tool] ? this.isUnlocked(R.tool) : true) && !this.requests.some(q => q.id === R.id) &&
           !this.buildings.some(b => R.kinds.includes(b.kind) && Math.abs(b.x - h.x) <= R.r && Math.abs(b.z - h.z) <= R.r));
         if (!opts.length) return;
-        const R = opts[Math.floor(Math.random() * opts.length)], hood = hoodName(h.x, h.z, this.seed), prize = Math.round((800 + s.pop * 0.6) / 50) * 50;
+        const R = opts[Math.floor(Math.random() * opts.length)], hood = this.hoodAt(h.x, h.z).name, prize = Math.round((800 + s.pop * 0.6) / 50) * 50;
         this.requests.push({ id: R.id, x: h.x, z: h.z, hood, left: 12, prize });
         this.event(`📣 ${hood} ${R.txt}. Prazo: 1 ano. Prêmio: ${'$'} ${prize.toLocaleString('pt-BR')}.`, 'info', h.x, h.z);
       }
+    }
+    // --- bairros ---
+    hoodKey(x, z) { return (x >> 3) + ',' + (z >> 3); }
+    hoodAt(x, z) { const k = this.hoodKey(x, z), h = (this.hoods || {})[k]; return { key: k, name: (h && h.name) || hoodName(x, z, this.seed), laws: (h && h.laws) || {}, ind: (h && h.ind) || null, x0: (x >> 3) << 3, z0: (z >> 3) << 3 }; }
+    hoodEdit(x, z) { if (!this.hoods) this.hoods = {}; const k = this.hoodKey(x, z); if (!this.hoods[k]) this.hoods[k] = { laws: {} }; return this.hoods[k]; }
+    hoodRename(x, z, name) { name = String(name || '').trim().slice(0, 28); this.hoodEdit(x, z).name = name || null; }
+    hoodMarkAll(x, z) { const x0 = (x >> 3) << 3, z0 = (z >> 3) << 3; for (let dz = 0; dz < 8; dz += 4) for (let dx = 0; dx < 8; dx += 4) this.markChunk(x0 + dx, z0 + dz); this.dirty.buildings = true; }
+    hoodSetLaw(x, z, law, on) { if (!HOOD_LAWS[law]) return; this.hoodEdit(x, z).laws[law] = !!on; this.hoodMarkAll(x, z); }
+    hoodSetInd(x, z, ind) { if (ind && !HOOD_IND[ind]) return { ok: false }; if (ind && HOOD_IND[ind].min && this.maxPop < HOOD_IND[ind].min) return { ok: false, reason: `Libera com ${HOOD_IND[ind].min.toLocaleString('pt-BR')} habitantes.` }; this.hoodEdit(x, z).ind = ind || null; this.hoodMarkAll(x, z); return { ok: true }; }
+    hoodLaw(b, law) { const h = this.hoods && this.hoods[this.hoodKey(b.x, b.z)]; return !!(h && h.laws && h.laws[law]); }
+    hoodInd(b) { const h = this.hoods && this.hoods[this.hoodKey(b.x, b.z)]; return h && h.ind ? HOOD_IND[h.ind] : null; }
+    hoodSpec(x, z) { const h = this.hoods && this.hoods[this.hoodKey(x, z)]; return h && h.ind || null; }
+    hoodStats(x, z) {
+      const k = this.hoodKey(x, z), o = { R: 0, C: 0, I: 0, pop: 0, happy: 0, n: 0, cost: 0 };
+      for (const b of this.buildings) { if (this.hoodKey(b.x, b.z) !== k || !ZSTAT[b.kind]) continue; o[b.kind]++; if (b.kind === 'R') o.pop += Math.round(ZSTAT.R.cap[b.level - 1] * AM(b) * b.occ); o.happy += b.happy || 0; o.n++; }
+      o.happy = o.n ? Math.round(o.happy / o.n) : 0;
+      const h = this.hoods && this.hoods[k]; if (h) for (const l in h.laws) if (h.laws[l]) o.cost += HOOD_LAWS[l].per * o.n;
+      return o;
     }
     requestList() { return (this.requests || []).map(q => { const R = REQS.find(e => e.id === q.id) || {}; return Object.assign({}, q, { txt: R.txt, tool: R.tool, cat: R.cat, r: R.r }); }); }
     missionStatus() {
@@ -1783,7 +1820,7 @@ const Sim = (function () {
         terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), road: enc(this.road), owned: enc(this.owned),
         buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0]),
         milestones: this.milestones.slice(), loans: this.loans.map(l => ({ ...l })), demand: { ...this.demand },
-        flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
+        flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
         log: this.log.slice(-40), view: view || null, savedAt: Date.now(),
       };
     }
@@ -1812,7 +1849,7 @@ const Sim = (function () {
       }
       c._groups = null; c._grpDirty = true;     // os conjuntos são recalculados com os prédios já carregados
       c.milestones = data.milestones || []; c.loans = data.loans || []; c.demand = data.demand || c.demand;
-      c.citsSave = Array.isArray(data.cits) ? data.cits : null; c.flags = Object.assign(c.flags, data.flags || {}); c.policies = data.policies || {}; c.requests = Array.isArray(data.requests) ? data.requests : []; c.hoodJoy = Array.isArray(data.hoodJoy) ? data.hoodJoy : []; c.history = data.history || [];
+      c.citsSave = Array.isArray(data.cits) ? data.cits : null; c.flags = Object.assign(c.flags, data.flags || {}); c.policies = data.policies || {}; c.hoods = data.hoods && typeof data.hoods === 'object' ? data.hoods : {}; c.requests = Array.isArray(data.requests) ? data.requests : []; c.hoodJoy = Array.isArray(data.hoodJoy) ? data.hoodJoy : []; c.history = data.history || [];
       c.missionIdx = data.missionIdx || 0; c.achievements = data.achievements || []; c.counters = Object.assign(c.counters, data.counters || {});
       c.log = data.log || [];
       if (Array.isArray(data.curves)) for (const r of data.curves) { c.curves.set(r[0], { ax: r[1], az: r[2], bx: r[3], bz: r[4], shape: r[5] ? 'diag' : 'curve', sx: !!r[6] }); if (r[0] >= c.nextCurve) c.nextCurve = r[0] + 1; }
@@ -1847,7 +1884,7 @@ const Sim = (function () {
     }
   }
 
-  return { roadShape, COMBO, comboBonus, maxOf, City, BUSINESS, businessOf, POLICIES, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZSTAT, SERVICE_KINDS, COV_KINDS, ZONE_NAMES, LEVEL_NAMES, TITLES, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, ZK, W, H, N, CHUNK, CX, PARCEL, PX, TH, MONTH_STEPS, mulberry32, hash2, clamp };
+  return { HOOD_LAWS, HOOD_IND, roadShape, COMBO, comboBonus, maxOf, City, BUSINESS, businessOf, POLICIES, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZSTAT, SERVICE_KINDS, COV_KINDS, ZONE_NAMES, LEVEL_NAMES, TITLES, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, ZK, W, H, N, CHUNK, CX, PARCEL, PX, TH, MONTH_STEPS, mulberry32, hash2, clamp };
 })();
 
 
@@ -2740,7 +2777,8 @@ const R3 = (function () {
       const w = 0.5 + r() * 0.18, d = 0.46 + r() * 0.18, ccx = x + 0.5 + (r() - 0.5) * 0.16, ccz = z + 0.5 + (r() - 0.5) * 0.12;
       x0 = ccx - w / 2; x1 = ccx + w / 2; z0 = ccz - d / 2; z1 = ccz + d / 2;
     }
-    const hightech = b.kind === 'I' && b.level === 3 && ((b.seed >>> 5) % 10) < 3;
+    const spec = b.kind === 'I' && city.hoodSpec ? city.hoodSpec(b.x, b.z) : null;
+    const hightech = b.kind === 'I' && (spec === 'tech' || (b.level === 3 && !spec && ((b.seed >>> 5) % 10) < 3));
     if (isCine(b)) return genCinema(gb, b, st, { x, z, LW, LD, x0, x1, z0, z1, cx, cz, rot, r });
     let floors = randInt(cfg.floors[b.level - 1], r) + (big && b.kind !== 'I' ? (BW * BD >= 4 ? 2 : 1) : 0);
     const fh = st.floorH * (b.kind === 'C' && b.level === 1 ? 1.25 : 1) * (b.kind === 'I' ? 1.35 : 1);
@@ -2770,6 +2808,9 @@ const R3 = (function () {
       else if (b.kind === 'C' && b.level === 2) arch = av < 0.3 && D1 > 0.55 ? 'bigbox' : av < 0.55 ? 'galeria' : '';
       else if (b.kind === 'C' && b.level === 3) arch = av < 0.25 && W1 > 0.5 && flat ? 'mall' : av < 0.5 ? 'hotel' : '';
       else if (hightech) arch = av < 0.35 && flat ? 'datacenter' : av < 0.6 && W1 > 0.6 ? 'campus' : '';
+      else if (b.kind === 'I' && spec === 'agro') arch = b.level >= 2 && W1 > 0.5 ? 'silos' : flat ? 'galpao' : '';
+      else if (b.kind === 'I' && spec === 'petroleo') arch = b.level >= 2 && W1 > 0.6 ? 'refinaria' : '';
+      else if (b.kind === 'I' && spec === 'madeira') arch = b.level >= 2 && flat ? 'serra' : flat ? 'galpao' : '';
       else if (b.kind === 'I') arch = b.level === 1 ? (av < 0.45 && flat ? 'galpao' : '') : (av < 0.24 && W1 > 0.6 ? 'refinaria' : av < 0.52 && flat ? 'serra' : av < 0.74 && W1 > 0.5 ? 'silos' : av < 0.86 && W1 > 0.6 ? 'patio' : '');
     }
     // estilo de fachada: cada zona tem os seus materiais típicos, e a cor da parede acompanha o material
@@ -2940,7 +2981,12 @@ const R3 = (function () {
         if (b.level >= 2) { const [ex, ez] = rotPt(ccx, ccz, cx, cz, rot); meta.emit.push({ x: ex, y: ctop, z: ez, rate: 0.6 }); }
       }
       if (b.level >= 2) solidBox(tb, x0 + 0.1, h, z1 - 0.3, x0 + 0.42, h + 0.1, z1 - 0.1, [0.6, 0.6, 0.62]);
+      // marcas da especialização do bairro
+      if (spec === 'agro') { for (let k = 0; k < 2; k++) { const sx = x0 + 0.12 + k * 0.16; cylinder(tb, sx, z1 - 0.12, 0.065, h, h + 0.32, 8, [0.85, 0.85, 0.82], [0.72, 0.73, 0.7]); } solidBox(tb, x1 - 0.32, h, z0 + 0.06, x1 - 0.08, h + 0.08, z0 + 0.22, [0.88, 0.76, 0.36]); }
+      else if (spec === 'madeira') { for (let k = 0; k < 3; k++) solidBox(tb, x0 + 0.06, h + k * 0.045, z0 + 0.06 + k * 0.01, x0 + 0.42, h + k * 0.045 + 0.04, z0 + 0.2, k % 2 ? [0.55, 0.36, 0.2] : [0.62, 0.42, 0.24]); }
+      else if (spec === 'petroleo') { for (let k = 0; k < 2; k++) cylinder(tb, x1 - 0.14 - k * 0.2, z1 - 0.15, 0.08, h, h + 0.14, 10, [0.82, 0.82, 0.84], [0.68, 0.68, 0.7]); solidBox(tb, x0 + 0.08, h + 0.02, z0 + 0.08, x0 + 0.34, h + 0.05, z0 + 0.12, [0.9, 0.7, 0.1]); }
     }
+    if (spec === 'tech' && !b.abandoned) { for (let k = 0; k < 3; k++) solidBox(tb, x0 + 0.08 + k * 0.18, h + 0.02, z0 + 0.1, x0 + 0.22 + k * 0.18, h + 0.04, z1 - 0.1, [0.16, 0.24, 0.42]); }
     if (big && !b.abandoned) {
       const yr = Sim.mulberry32(b.seed ^ 0x1b873593);
       tb.top(x + 0.03, z + 0.03, x + LW - 0.03, z + LD - 0.03, 0.006, cellUV('plain'), b.kind === 'R' ? [0.42, 0.66, 0.36] : [0.56, 0.56, 0.58]);
@@ -3568,6 +3614,19 @@ const R3 = (function () {
         hipRoof(tb, x + 0.3, x + 0.9, z + 1.2, z + 1.8, 0.01, 0.2, [0.52, 0.45, 0.33], 0);
         for (let k = 0; k < 8; k++) { const t = k / 7; solidBox(tb, x + 0.04 + t * 1.9, 0, z + 0.04, x + 0.08 + t * 1.9, 0.18, z + 0.08, [0.6, 0.6, 0.62]); }
         meta.top = 0.35; break;
+      }
+      case 'cargo': {
+        // pátio de contêineres com trilho, guindaste pórtico e um trem de carga parado
+        base([0.62, 0.6, 0.56], 0.02);
+        for (let k = 0; k < 2; k++) { solidBox(tb, x + 0.05, 0.02, z + 0.22 + k * 0.12, x + 1.95, 0.035, z + 0.25 + k * 0.12, [0.45, 0.4, 0.36]); }
+        for (let k = 0; k < 18; k++) solidBox(tb, x + 0.08 + k * 0.105, 0.02, z + 0.2, x + 0.12 + k * 0.105, 0.03, z + 0.4, [0.35, 0.27, 0.2]);
+        const CC = [[0.85, 0.25, 0.2], [0.2, 0.45, 0.8], [0.95, 0.65, 0.15], [0.2, 0.6, 0.35], [0.6, 0.6, 0.62]];
+        solidBox(tb, x + 0.12, 0.035, z + 0.24, x + 0.42, 0.2, z + 0.36, [0.95, 0.78, 0.2]);   // locomotiva
+        for (let k = 0; k < 4; k++) solidBox(tb, x + 0.46 + k * 0.36, 0.05, z + 0.25, x + 0.78 + k * 0.36, 0.18, z + 0.35, CC[(k + (b.seed >>> 3)) % CC.length]);
+        for (let row = 0; row < 3; row++) for (let col = 0; col < 5; col++) { const hh = 1 + ((col * 7 + row * 3 + (b.seed >>> 5)) % 3); for (let lv = 0; lv < hh; lv++) solidBox(tb, x + 0.12 + col * 0.36, 0.02 + lv * 0.12, z + 0.85 + row * 0.33, x + 0.44 + col * 0.36, 0.13 + lv * 0.12, z + 1.12 + row * 0.33, CC[(row * 5 + col + lv) % CC.length]); }
+        for (const px of [x + 0.08, x + 1.9]) { solidBox(tb, px, 0, z + 0.15, px + 0.04, 0.62, z + 0.2, [0.95, 0.75, 0.15]); solidBox(tb, px, 0, z + 1.75, px + 0.04, 0.62, z + 1.8, [0.95, 0.75, 0.15]); solidBox(tb, px, 0.58, z + 0.15, px + 0.04, 0.64, z + 1.8, [0.95, 0.75, 0.15]); }
+        solidBox(tb, x + 0.08, 0.6, z + 0.9, x + 1.94, 0.66, z + 0.98, [0.95, 0.75, 0.15]);
+        meta.top = 0.66; break;
       }
       case 'recycling': {
         const m = 0.1, h = fh * 2;
@@ -5673,7 +5732,8 @@ const R3 = (function () {
       const p = carPath(e, rnd(L.shops).r); if (p) addAgent('car', p, { type: 'visitor', spec: 'car', back: e, waitTime: 1.5 + Math.random() * 2, color: new THREE.Color(rnd(CAR_COLORS)), speed: 1.6, lights: false });
     }
     // caminhões: matéria-prima da rodovia para a indústria, produtos para fora e para as lojas
-    const truckTarget = Math.min(26, Math.floor(1 + L.ind.length * 0.8));
+    const cargoK = L.ind.length ? L.ind.filter(t => city.cov.cargo && city.cov.cargo[city.idx(t.b.x, t.b.z)] > 0.3).length / L.ind.length : 0;
+    const truckTarget = Math.min(26, Math.floor(1 + L.ind.length * 0.8 * (1 - 0.5 * cargoK)));
     if (e >= 0 && (count.truck || 0) < truckTarget && L.ind.length && Math.random() < 0.3 * dayK) {
       const t = rnd(L.ind); const r = Math.random();
       // todos entram pela rodovia: descarregam na indústria e voltam, ou seguem dali para uma loja antes de sair
@@ -6664,6 +6724,25 @@ const R3 = (function () {
   let showNight = false, showT = 0;
   // balões de pedido dos moradores: um pino laranja balançando sobre o bairro que pediu
   const reqPins = new Map(); let reqT = 0;
+  let hoodMark = null, routeMark = null;
+  // rotas de viagem casa→trabalho que passam por uma quadra de rua: linhas coloridas sobre as ruas
+  function setRoutes(paths) {
+    if (routeMark) { scene.remove(routeMark); routeMark = null; }
+    if (!paths || !paths.length) return 0;
+    const segs = []; const seen = new Set();
+    for (const p of paths) for (let k = 0; k + 1 < p.length; k++) { const a = p[k], b = p[k + 1], key = a < b ? a * N + b : b * N + a; if (seen.has(key)) continue; seen.add(key); segs.push([a, b]); }
+    const geo = new THREE.BoxGeometry(1, 0.03, 0.14), mat = new THREE.MeshBasicMaterial({ color: 0x4fd1ff, depthTest: false, transparent: true, opacity: 0.85 });
+    routeMark = new THREE.InstancedMesh(geo, mat, segs.length); routeMark.renderOrder = 998;
+    segs.forEach(([a, b], k) => { const ax = a % W, az = (a / W) | 0, bx = b % W, bz = (b / W) | 0; dummy.position.set((ax + bx) / 2 + 0.5 - HW, Math.max(tileY(a), tileY(b)) + 0.1, (az + bz) / 2 + 0.5 - HH); dummy.rotation.set(0, ax !== bx ? 0 : Math.PI / 2, 0); dummy.scale.set(1.02, 1, 1); dummy.updateMatrix(); routeMark.setMatrixAt(k, dummy.matrix); });
+    scene.add(routeMark); return paths.length;
+  }
+  function setHoodMark(x0, z0) {
+    if (hoodMark) { scene.remove(hoodMark); hoodMark = null; }
+    if (x0 === null || x0 === undefined) return;
+    const m = new THREE.MeshBasicMaterial({ color: 0xffb020, depthTest: false, transparent: true, opacity: 0.9 }); hoodMark = new THREE.Group();
+    for (const [w, d, cx, cz] of [[8.12, 0.12, 4, 0], [8.12, 0.12, 4, 8], [0.12, 8.12, 0, 4], [0.12, 8.12, 8, 4]]) { const o = new THREE.Mesh(new THREE.BoxGeometry(w, 0.03, d), m); o.position.set(x0 + cx - HW, 0.4, z0 + cz - HH); o.renderOrder = 999; hoodMark.add(o); }
+    scene.add(hoodMark);
+  }
   function updateReqPins(dt) {
     reqT += dt; const list = city.requests || [], keep = new Set();
     for (const q of list) {
@@ -7462,7 +7541,7 @@ const R3 = (function () {
 
   return { init, resize, setCity, setStyle, setShadows, setQuality, frame, pickTile, setCursor, setRect, setOverlay, pan, rotate, zoom, centerOn, getCam, setCam,
     setMode, canStartAt, setInput, addLook, getSpeedKmh, getPlayerTile, takeTravel, capture, getMode: () => mode,
-    setGhost, setCoverage, setTiles, setRain, getRain: () => weather.rain, agentCounts: () => ({ vehicles: agents.length, people: peds.length }), debugZoom: v => { minDist = v; }, carSpots: () => agents.filter(a => a.px !== undefined).map(a => [a.px, a.pz, a.spec]), debugPark: n => { const L = refreshLists(-99); lists = null; for (const pk of L.parks) for (let k = 0; k < (n || 4); k++) { const c = newPed([pk.r, pk.r], 'park', null, pk.b, L.res[0] || null); if (k % 2 && pk.b.kind === 'playground') { c.kid = true; c.size = 0.65; } c.state = 'act'; c.lx = pk.b.x - HW + 0.2 + Math.random() * 0.6; c.lz = pk.b.z - HH + 0.2 + Math.random() * 0.6; c.act = pickActivity(c, pk.b); peds.push(c); } return L.parks.map(p => [p.b.kind, p.b.x, p.b.z]).concat(L.stadiums.map(p => ['stadium', p.b.x, p.b.z])); }, trafficStats: () => { let st = 0, mv = 0, blk = 0; for (const a of agents) { if (a.state === 'wait' || a.state === 'parked') continue; if ((a.v || 0) < 0.05) { st++; if ((a.block || 0) > 2) blk++; } else mv++; } const acts = {}; for (const c of peds) { const k = c.state === 'act' ? c.act.kind : c.state; acts[k] = (acts[k] || 0) + 1; } for (const a of agents) if (a.pass && a.pass.length) acts.onbus = (acts.onbus || 0) + a.pass.length; let ov = 0; const live = agents.filter(a => a.px !== undefined && a.state !== 'arrive' && a.state !== 'curb' && !(a.fadeIn < 0.9)); acts.curb = agents.filter(a => a.state === 'curb').length; acts.cits = citStats(); { const e = entryIdx(), ty = {}; let fromE = 0; for (const a of agents) { const k = a.type + ':' + a.state; ty[k] = (ty[k] || 0) + 1; if (a.state === 'go' && a.path[0] === e) fromE++; } acts.types = ty; acts.fromEntry = fromE; } acts.signals = signals.length; acts.pedHold = peds.filter(c => c.holdT > 0).length; acts.pedCross = peds.filter(c => c.crossK > 0).length; for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) { const a = live[i], o = live[j], dx = o.px - a.px, dz = o.pz - a.pz, hx = Math.sin(a.rotY), hz = Math.cos(a.rotY), al = Math.abs(dx * hx + dz * hz), sd = Math.abs(dx * hz - dz * hx); if (al < (vLen(a) + vLen(o)) / 2 * 0.8 && sd < 0.14) { ov++; (acts.pairs = acts.pairs || []).push([a, o].map(q => `${q.type}/${q.state}/s${q.seg}of${q.path.length}/t${q.t.toFixed(2)}/v${(q.v || 0).toFixed(2)}/g${q.ghost > 0 ? 1 : 0}/f${q.force > 0 ? 1 : 0}/blk${(q.blockAll || 0).toFixed(0)}/L${q.lane}/r${city.road[q.path[q.seg]]}/${q.path[q.seg]}>${q.path[q.seg + 1]}`).join('  |  ')); } } acts.overlaps = ov; acts.why = {}; for (const a of agents) if ((a.v || 0) < 0.05 && a.state !== 'wait' && a.state !== 'parked') acts.why[a.why || '?'] = (acts.why[a.why || '?'] || 0) + 1; acts.ghosts = agents.filter(a => a.ghost > 0).length; acts.lanes = [agents.filter(a => a.lane === 0).length, agents.filter(a => a.lane === 1).length]; const L = lists || {}; acts.withRide = peds.filter(c => c.ride).length; acts.buses = agents.filter(a => a.spec === 'bus').length; acts.stops = (L.busStops || []).length; acts.metros = (L.metros || []).length; acts.long = peds.filter(c => c.path.length > rideMin).length; return { cars: agents.length, moving: mv, stopped: st, blocked: blk, peds: peds.length, acts }; }, poseTest: (side, ped) => { const L = refreshLists(-99); lists = null; let best = null; for (let k = 0; k < 40 && L.res.length > 1; k++) { const p = bfsPath(rnd(L.res).r, rnd(L.jobs.length ? L.jobs : L.res).r); if (!p || p.length < 4) continue; let turns = 0; for (let q = 2; q < p.length; q++) if (p[q] - p[q - 1] !== p[q - 1] - p[q - 2]) turns++; if (!best || turns > best.turns) best = { p, turns }; } if (!best) return null; const c = { path: best.p, seg: 0, t: 0, speed: 1, state: 'go' }; let last = null, maxStep = 0, maxRot = 0, n = 0, minStep = 9; for (;;) { const q = agentPose(c, side, 0.01, !ped); if (q === 'end' || !q || n++ > 20000) break; if (last) { minStep = Math.min(minStep, Math.hypot(q.x - last.x, q.z - last.z)); maxStep = Math.max(maxStep, Math.hypot(q.x - last.x, q.z - last.z)); let dr = Math.abs(q.rot - last.rot); if (dr > Math.PI) dr = 2 * Math.PI - dr; maxRot = Math.max(maxRot, dr); } last = q; } return { turns: best.turns, len: best.p.length, minStep: +minStep.toFixed(4), maxStep: +maxStep.toFixed(4), maxRotDeg: +(maxRot * 57.3).toFixed(1) }; }, debugStep: (dt, n, rm) => { if (rm) rideMin = rm; for (let k = 0; k < n; k++) updateAgents(dt); }, debugPath: (p, n) => { for (let k = 0; k < (n || 3); k++) { const a = addAgent(k % 3 === 2 ? 'truck' : 'car', k % 2 ? p.slice().reverse() : p); if (a) { a.seg = 1 + k; a.t = 0.3; a.fadeIn = 1; } const c = newPed(k % 2 ? p : p.slice().reverse(), 'visit', null, null, null); c.seg = 1 + k; c.t = 0.6; peds.push(c); } updateAgents(0.001); return agents.length + '/' + peds.length; }, hubStep: (dt, n) => { for (let i = 0; i < n; i++) updateHubs(dt, i * dt); return [...hubs.values()].map(h => ({ k: h.kind, phase: h.phase, s: h.s && +h.s.toFixed(1), L: h.L && +h.L.toFixed(1), off: h.off, n: h.pts && h.pts.length, cruise: h.cruise, x: h.x, z: h.z, ox: h.ox, oz: h.oz, wd: h.x !== undefined && city.terrain[Math.floor(h.z + HH) * W + Math.floor(h.x + HW)], wo: h.ox !== undefined && city.terrain[Math.floor(h.oz + HH) * W + Math.floor(h.ox + HW)], TW: Sim.T.WATER })); }, pickCit, citInfo, followCit, citStats, sigSpots: () => signals.map(g => [g.x, g.z]), fireworks, pedSpots: () => peds.filter(c => c.px !== undefined).map(c => [c.px, c.pz]), debugBike: (p, n) => { for (let k = 0; k < n; k++) { const c = newPed(k % 2 ? p.slice().reverse() : p, 'visit', null, null, null); c.bike = new THREE.Color(rnd(BIKES)); c.speed *= 2.6; c.lat = 0.465; c.seg = k % (p.length - 2); c.t = 0.5; peds.push(c); } return peds.length; }, heliSpots: () => helis.map(h => [+h.x.toFixed(2), +h.y.toFixed(2), +h.z.toFixed(2), h.phase]), heliPads: () => { const o = []; for (const [, m] of bmeta) if (m && m.pads) o.push(...m.pads); return o; }, debugHeli: (n, adv) => { for (let k = 0; k < (n || 1); k++) updateHelis(0.016, true); for (let k = 0; k < (adv || 0); k++) updateHelis(0.05); return helis.map(h => [+h.x.toFixed(1), +h.y.toFixed(2), +h.z.toFixed(1), h.phase, h.pad.kind]); }, festInfo: () => ({ carts: [...carts.values()].map(c => [+c.g.position.x.toFixed(2), +c.g.position.z.toFixed(2), c.open]), lights: xmasPts.length, xmas: xmasOn }), citDebug: () => { const o = { log: citLog, n: cits.length, purp: {}, like: {}, at: {} }; for (const c of cits) { o.like[c.like] = (o.like[c.like] || 0) + 1; o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] = (o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] || 0) + 1; } o.tod = +tod.toFixed(2); o.day = dayN; return o; }, bikeSpots: () => peds.filter(c => c.bike && c.px !== undefined).map(c => [c.px, c.pz, c.state]),
+    setGhost, setCoverage, setTiles, setRain, getRain: () => weather.rain, agentCounts: () => ({ vehicles: agents.length, people: peds.length }), debugZoom: v => { minDist = v; }, carSpots: () => agents.filter(a => a.px !== undefined).map(a => [a.px, a.pz, a.spec]), debugPark: n => { const L = refreshLists(-99); lists = null; for (const pk of L.parks) for (let k = 0; k < (n || 4); k++) { const c = newPed([pk.r, pk.r], 'park', null, pk.b, L.res[0] || null); if (k % 2 && pk.b.kind === 'playground') { c.kid = true; c.size = 0.65; } c.state = 'act'; c.lx = pk.b.x - HW + 0.2 + Math.random() * 0.6; c.lz = pk.b.z - HH + 0.2 + Math.random() * 0.6; c.act = pickActivity(c, pk.b); peds.push(c); } return L.parks.map(p => [p.b.kind, p.b.x, p.b.z]).concat(L.stadiums.map(p => ['stadium', p.b.x, p.b.z])); }, trafficStats: () => { let st = 0, mv = 0, blk = 0; for (const a of agents) { if (a.state === 'wait' || a.state === 'parked') continue; if ((a.v || 0) < 0.05) { st++; if ((a.block || 0) > 2) blk++; } else mv++; } const acts = {}; for (const c of peds) { const k = c.state === 'act' ? c.act.kind : c.state; acts[k] = (acts[k] || 0) + 1; } for (const a of agents) if (a.pass && a.pass.length) acts.onbus = (acts.onbus || 0) + a.pass.length; let ov = 0; const live = agents.filter(a => a.px !== undefined && a.state !== 'arrive' && a.state !== 'curb' && !(a.fadeIn < 0.9)); acts.curb = agents.filter(a => a.state === 'curb').length; acts.cits = citStats(); { const e = entryIdx(), ty = {}; let fromE = 0; for (const a of agents) { const k = a.type + ':' + a.state; ty[k] = (ty[k] || 0) + 1; if (a.state === 'go' && a.path[0] === e) fromE++; } acts.types = ty; acts.fromEntry = fromE; } acts.signals = signals.length; acts.pedHold = peds.filter(c => c.holdT > 0).length; acts.pedCross = peds.filter(c => c.crossK > 0).length; for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) { const a = live[i], o = live[j], dx = o.px - a.px, dz = o.pz - a.pz, hx = Math.sin(a.rotY), hz = Math.cos(a.rotY), al = Math.abs(dx * hx + dz * hz), sd = Math.abs(dx * hz - dz * hx); if (al < (vLen(a) + vLen(o)) / 2 * 0.8 && sd < 0.14) { ov++; (acts.pairs = acts.pairs || []).push([a, o].map(q => `${q.type}/${q.state}/s${q.seg}of${q.path.length}/t${q.t.toFixed(2)}/v${(q.v || 0).toFixed(2)}/g${q.ghost > 0 ? 1 : 0}/f${q.force > 0 ? 1 : 0}/blk${(q.blockAll || 0).toFixed(0)}/L${q.lane}/r${city.road[q.path[q.seg]]}/${q.path[q.seg]}>${q.path[q.seg + 1]}`).join('  |  ')); } } acts.overlaps = ov; acts.why = {}; for (const a of agents) if ((a.v || 0) < 0.05 && a.state !== 'wait' && a.state !== 'parked') acts.why[a.why || '?'] = (acts.why[a.why || '?'] || 0) + 1; acts.ghosts = agents.filter(a => a.ghost > 0).length; acts.lanes = [agents.filter(a => a.lane === 0).length, agents.filter(a => a.lane === 1).length]; const L = lists || {}; acts.withRide = peds.filter(c => c.ride).length; acts.buses = agents.filter(a => a.spec === 'bus').length; acts.stops = (L.busStops || []).length; acts.metros = (L.metros || []).length; acts.long = peds.filter(c => c.path.length > rideMin).length; return { cars: agents.length, moving: mv, stopped: st, blocked: blk, peds: peds.length, acts }; }, poseTest: (side, ped) => { const L = refreshLists(-99); lists = null; let best = null; for (let k = 0; k < 40 && L.res.length > 1; k++) { const p = bfsPath(rnd(L.res).r, rnd(L.jobs.length ? L.jobs : L.res).r); if (!p || p.length < 4) continue; let turns = 0; for (let q = 2; q < p.length; q++) if (p[q] - p[q - 1] !== p[q - 1] - p[q - 2]) turns++; if (!best || turns > best.turns) best = { p, turns }; } if (!best) return null; const c = { path: best.p, seg: 0, t: 0, speed: 1, state: 'go' }; let last = null, maxStep = 0, maxRot = 0, n = 0, minStep = 9; for (;;) { const q = agentPose(c, side, 0.01, !ped); if (q === 'end' || !q || n++ > 20000) break; if (last) { minStep = Math.min(minStep, Math.hypot(q.x - last.x, q.z - last.z)); maxStep = Math.max(maxStep, Math.hypot(q.x - last.x, q.z - last.z)); let dr = Math.abs(q.rot - last.rot); if (dr > Math.PI) dr = 2 * Math.PI - dr; maxRot = Math.max(maxRot, dr); } last = q; } return { turns: best.turns, len: best.p.length, minStep: +minStep.toFixed(4), maxStep: +maxStep.toFixed(4), maxRotDeg: +(maxRot * 57.3).toFixed(1) }; }, debugStep: (dt, n, rm) => { if (rm) rideMin = rm; for (let k = 0; k < n; k++) updateAgents(dt); }, debugPath: (p, n) => { for (let k = 0; k < (n || 3); k++) { const a = addAgent(k % 3 === 2 ? 'truck' : 'car', k % 2 ? p.slice().reverse() : p); if (a) { a.seg = 1 + k; a.t = 0.3; a.fadeIn = 1; } const c = newPed(k % 2 ? p : p.slice().reverse(), 'visit', null, null, null); c.seg = 1 + k; c.t = 0.6; peds.push(c); } updateAgents(0.001); return agents.length + '/' + peds.length; }, hubStep: (dt, n) => { for (let i = 0; i < n; i++) updateHubs(dt, i * dt); return [...hubs.values()].map(h => ({ k: h.kind, phase: h.phase, s: h.s && +h.s.toFixed(1), L: h.L && +h.L.toFixed(1), off: h.off, n: h.pts && h.pts.length, cruise: h.cruise, x: h.x, z: h.z, ox: h.ox, oz: h.oz, wd: h.x !== undefined && city.terrain[Math.floor(h.z + HH) * W + Math.floor(h.x + HW)], wo: h.ox !== undefined && city.terrain[Math.floor(h.oz + HH) * W + Math.floor(h.ox + HW)], TW: Sim.T.WATER })); }, pickCit, citInfo, followCit, citStats, sigSpots: () => signals.map(g => [g.x, g.z]), fireworks, pedSpots: () => peds.filter(c => c.px !== undefined).map(c => [c.px, c.pz]), debugBike: (p, n) => { for (let k = 0; k < n; k++) { const c = newPed(k % 2 ? p.slice().reverse() : p, 'visit', null, null, null); c.bike = new THREE.Color(rnd(BIKES)); c.speed *= 2.6; c.lat = 0.465; c.seg = k % (p.length - 2); c.t = 0.5; peds.push(c); } return peds.length; }, heliSpots: () => helis.map(h => [+h.x.toFixed(2), +h.y.toFixed(2), +h.z.toFixed(2), h.phase]), heliPads: () => { const o = []; for (const [, m] of bmeta) if (m && m.pads) o.push(...m.pads); return o; }, debugHeli: (n, adv) => { for (let k = 0; k < (n || 1); k++) updateHelis(0.016, true); for (let k = 0; k < (adv || 0); k++) updateHelis(0.05); return helis.map(h => [+h.x.toFixed(1), +h.y.toFixed(2), +h.z.toFixed(1), h.phase, h.pad.kind]); }, festInfo: () => ({ carts: [...carts.values()].map(c => [+c.g.position.x.toFixed(2), +c.g.position.z.toFixed(2), c.open]), lights: xmasPts.length, xmas: xmasOn }), citDebug: () => { const o = { log: citLog, n: cits.length, purp: {}, like: {}, at: {} }; for (const c of cits) { o.like[c.like] = (o.like[c.like] || 0) + 1; o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] = (o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] || 0) + 1; } o.tod = +tod.toFixed(2); o.day = dayN; return o; }, setHoodMark, setRoutes, bikeSpots: () => peds.filter(c => c.bike && c.px !== undefined).map(c => [c.px, c.pz, c.state]),
     trafDiag: reset => { const o = { n: 0, stuck: 0, why: {}, kinds: {}, ctx: {}, ev: Object.assign({}, tEv), sigAdj: 0 };
       for (let i = 0; i < N; i++) if (isSignal(i)) { const x = i % W; for (const j of [i + 1, i + W]) if (j < N && (j !== i + 1 || x < W - 1) && isSignal(j) && city.roadConn(i, j)) o.sigAdj++; }
       for (const a of agents) { if (a.state !== 'go' && a.state !== 'return') continue; o.n++; if ((a.v || 0) >= 0.05 || (a.blockAll || 0) < 6) continue; o.stuck++;
@@ -7660,7 +7739,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":56,"date":"2026-11-28","notes":["Trânsito: fim dos engarrafamentos sem motivo. Quando um carro espera outro que espera outro... até voltar no primeiro (ninguém nunca anda), quem está no ciclo passa direto; carro parado há mais de ~11 s fora de sinal fechado também segue; e os prazos de espera em cruzamento e preferência ficaram menores.","Densidade escolhida por você: em Zonas agora há Casas (baixa: ficam casas) e Prédios (alta: viram prédios a partir de 300 habitantes e torres a partir de 1.500, com escola por perto), e Lojas (lojinhas) e Centro comercial (alta). Zona de alta densidade aparece mais escura no chão. Passe a ferramenta por cima de uma área já zoneada para mudar a densidade sem demolir. As zonas antigas continuam como eram (mistas).","Ícone novo do app: uma quadra de cidade em 3D com prédios, casinha, árvores, torre eólica e um carrinho. Se o ícone antigo continuar na tela inicial do celular, remova o app e instale de novo."]};
+  const APP_VERSION = {"v":57,"date":"2026-11-28","notes":["Bairros: cada região da cidade é um bairro com nome (dá para renomear). Toque num prédio ou rua e em \"Leis do bairro\": Bairro verde, Vida noturna, Vizinhança segura e Bairro histórico, cada um com seu efeito e custo, e o bairro fica contornado em laranja no mapa.","Indústria especializada por bairro: Agronegócio (silos), Madeireira (pilhas de toras), Petróleo (tanques, rende mais e polui mais) e Tecnologia (fábricas limpas de vidro e painéis, com 2.000 habitantes).","Terminal de carga (Serviços, com 1.200 habitantes): pátio de contêineres com trem e guindaste; indústrias por perto rendem 20% mais e menos caminhões passam pela cidade.","Rotas: toque numa rua e em \"Ver rotas daqui\" para ver em azul as viagens de casa ao trabalho que passam por ela.","Trânsito: fim dos engarrafamentos sem motivo. Quando um carro espera outro que espera outro... até voltar no primeiro (ninguém nunca anda), quem está no ciclo passa direto; carro parado há mais de ~11 s fora de sinal fechado também segue; e os prazos de espera em cruzamento e preferência ficaram menores."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -7743,7 +7822,7 @@ const Snd = (function () {
     { id: 'roads', ic: '🛣️', lb: 'Ruas', tools: ['road', 'avenue', 'bulldoze'] },
     { id: 'zones', ic: '🏘️', lb: 'Zonas', tools: ['zoneR', 'zoneRH', 'zoneC', 'zoneCH', 'zoneI'] },
     { id: 'energy', ic: '⚡', lb: 'Energia', tools: ['wind', 'solar', 'coal', 'water'] },
-    { id: 'services', ic: '🏛️', lb: 'Serviços', tools: ['police', 'fire', 'school', 'hospital', 'university', 'bus', 'metro', 'port', 'cruise', 'airport', 'landfill', 'recycling'] },
+    { id: 'services', ic: '🏛️', lb: 'Serviços', tools: ['police', 'fire', 'school', 'hospital', 'university', 'bus', 'metro', 'port', 'cruise', 'airport', 'landfill', 'recycling', 'cargo'] },
     { id: 'leisure', ic: '🌳', lb: 'Lazer', tools: ['park', 'plaza', 'fountain', 'playground', 'garden', 'parking', 'promenade', 'monument', 'lighthouse', 'museum', 'stadium', 'amusement', 'zoo'] },
     { id: 'buildings', ic: '🏗️', lb: 'Prédios', tools: ['hR1', 'hR2', 'hR3', 'hC1', 'hC2', 'hC3', 'hI1', 'hI2', 'hI3'] },
     { id: 'terrain', ic: '⛰️', lb: 'Terreno', tools: ['land', 'grass', 'sand', 'trees', 'raise', 'lower', 'dig', 'fill'] },
@@ -7760,7 +7839,7 @@ const Snd = (function () {
     zoneCH: { ic: '🏬', lb: 'Centro comercial', cost: 4, hint: 'Alta densidade: lojas que viram galerias e torres comerciais conforme a cidade cresce. Passe por cima de lojas para mudar a densidade.' },
     zoneI: { ic: '🏭', lb: 'Indústria', cost: 4, hint: 'Marque a área com dois toques e confirme ($4 por quadra). Muitos empregos, mas polui: deixe longe das casas.' },
     wind: { ic: '🌬️' }, solar: { ic: '☀️' }, coal: { ic: '🏭' }, water: { ic: '💧' },
-    police: { ic: '👮' }, fire: { ic: '🚒' }, school: { ic: '🏫' }, hospital: { ic: '🏥' }, university: { ic: '🎓' }, bus: { ic: '🚌' }, metro: { ic: '🚇' }, landfill: { ic: '🗑️' }, recycling: { ic: '♻️' },
+    police: { ic: '👮' }, fire: { ic: '🚒' }, school: { ic: '🏫' }, hospital: { ic: '🏥' }, university: { ic: '🎓' }, bus: { ic: '🚌' }, metro: { ic: '🚇' }, landfill: { ic: '🗑️' }, recycling: { ic: '♻️' }, cargo: { ic: '🚂' },
     airport: { ic: '✈️' }, port: { ic: '⚓' }, cruise: { ic: '🛳️' }, amusement: { ic: '🎡' }, zoo: { ic: '🦒' }, museum: { ic: '🏛️' }, monument: { ic: '🗽' }, lighthouse: { ic: '🗼' },
     park: { ic: '🌳' }, plaza: { ic: '⛲' }, fountain: { ic: '💦' }, playground: { ic: '🛝' }, garden: { ic: '🌷' }, parking: { ic: '🅿️' }, promenade: { ic: '🏖️' }, stadium: { ic: '🏟️' },
     hR1: { ic: '🏠' }, hR2: { ic: '🏡' }, hR3: { ic: '🏢' }, hC1: { ic: '🏪' }, hC2: { ic: '🏬' }, hC3: { ic: '🏙️' }, hI1: { ic: '🏭' }, hI2: { ic: '🏭' }, hI3: { ic: '🔬' },
@@ -8358,7 +8437,7 @@ const Snd = (function () {
   function togglePanel(name, arg) { if (state.panel === name && !arg) closePanel(); else openPanel(name, arg); }
   function openPanel(name, arg) {
     if (state.coverFromPanel) { state.coverFromPanel = false; if (!state.pending) R3.setCoverage(null); }
-    state.panel = name; state.panelArg = arg || null;
+    state.panel = name; state.panelArg = arg || null; if (name !== 'hood' && R3.setHoodMark) R3.setHoodMark(null);
     const panel = $('#panel'); panel.hidden = false; $('#hint').hidden = true;
     document.querySelectorAll('#cats [data-panel]').forEach(b => b.classList.toggle('on', b.dataset.panel === name));
     if (name === 'news') { state.unread = 0; updateNewsBadge(); }
@@ -8366,13 +8445,13 @@ const Snd = (function () {
     panel.scrollTop = 0;
   }
   function closePanel() {
-    state.panel = null; $('#panel').hidden = true;
+    state.panel = null; $('#panel').hidden = true; if (R3.setHoodMark) R3.setHoodMark(null);
     document.querySelectorAll('#cats [data-panel]').forEach(b => b.classList.remove('on'));
     if (state.coverFromPanel) { state.coverFromPanel = false; if (!state.pending) R3.setCoverage(null); }
   }
   function renderPanel() {
     const body = $('#panel-body'), title = $('#panel-title');
-    const map = { cit: renderCit, info: renderInfo, budget: renderBudget, maps: renderMaps, style: renderStyle, menu: renderMenu, missions: renderMissions, news: renderNews };
+    const map = { hood: renderHood, cit: renderCit, info: renderInfo, budget: renderBudget, maps: renderMaps, style: renderStyle, menu: renderMenu, missions: renderMissions, news: renderNews };
     const fn = map[state.panel]; if (!fn) return;
     const r = fn(state.panelArg);
     title.textContent = r.title; body.innerHTML = r.html;
@@ -8399,7 +8478,26 @@ const Snd = (function () {
       const w = body.querySelector('[data-work]'); if (w) w.addEventListener('click', () => { R3.followCit(null); R3.centerOn(q.work.x, q.work.z); });
     } };
   }
+  // painel do bairro: nome, números, leis e especialização da indústria
+  function renderHood({ x, z }) {
+    const c = state.city, hd = c.hoodAt(x, z), st = c.hoodStats(x, z), parts = [];
+    R3.setHoodMark && R3.setHoodMark(hd.x0, hd.z0);
+    parts.push(`<div class="row"><span>Nome</span><b><input id="hood-name" value="${esc(hd.name)}" maxlength="28" style="width:170px;font:inherit;padding:4px 6px;border-radius:8px;border:1px solid var(--line,#ccc);background:transparent;color:inherit"></b></div>`);
+    parts.push(`<div class="row"><span>Moradores</span><b>${st.pop.toLocaleString('pt-BR')}</b></div><div class="row"><span>Casas · Lojas · Indústrias</span><b>${st.R} · ${st.C} · ${st.I}</b></div><div class="row"><span>Felicidade média</span><b class="${st.happy >= 60 ? 'good' : st.happy >= 40 ? 'warn' : 'bad'}">${st.happy}%</b></div>`);
+    if (st.cost) parts.push(`<div class="row"><span>Custo das leis do bairro</span><b>${fmt(st.cost)}/mês</b></div>`);
+    parts.push('<h4>Leis do bairro</h4>');
+    for (const [k, L] of Object.entries(Sim.HOOD_LAWS)) { const on = !!hd.laws[k]; parts.push(`<div class="mission"><div class="row"><span>${L.ic} <b>${esc(L.name)}</b>${L.per ? ` <span class="sub">(${fmt(L.per)}/mês por prédio)</span>` : ''}</span><button class="btn small ${on ? '' : 'ghost'}" data-law="${k}">${on ? 'Ligada' : 'Ligar'}</button></div><p class="sub">${esc(L.desc)}</p></div>`); }
+    parts.push('<h4>Indústria do bairro</h4>' + (st.I ? '' : '<p class="sub">Ainda não tem indústria aqui; a escolha vale para as que nascerem.</p>'));
+    parts.push(`<div class="mission"><div class="row"><span>🏭 <b>Comum</b></span><button class="btn small ${hd.ind ? 'ghost' : ''}" data-ind="">${hd.ind ? 'Escolher' : 'Atual'}</button></div><p class="sub">Fábricas e galpões de todo tipo.</p></div>`);
+    for (const [k, I] of Object.entries(Sim.HOOD_IND)) { const on = hd.ind === k, lock = I.min && c.maxPop < I.min; parts.push(`<div class="mission"><div class="row"><span>${I.ic} <b>${esc(I.name)}</b></span><button class="btn small ${on ? '' : 'ghost'}" data-ind="${k}" ${lock ? 'disabled' : ''}>${on ? 'Atual' : lock ? '🔒' : 'Escolher'}</button></div><p class="sub">${esc(I.desc)}</p></div>`); }
+    return { title: '🏘️ ' + hd.name, html: parts.join(''), after: body => {
+      const nm = body.querySelector('#hood-name'); if (nm) nm.addEventListener('change', () => { c.hoodRename(x, z, nm.value); state.dbDirty = true; renderPanel(); });
+      body.querySelectorAll('[data-law]').forEach(el => el.addEventListener('click', () => { c.hoodSetLaw(x, z, el.dataset.law, !hd.laws[el.dataset.law]); sfx('click'); state.dbDirty = true; renderPanel(); }));
+      body.querySelectorAll('[data-ind]').forEach(el => el.addEventListener('click', () => { const r = c.hoodSetInd(x, z, el.dataset.ind || null); if (!r.ok && r.reason) toast(r.reason, 'warn'); else { sfx('click'); state.dbDirty = true; renderPanel(); } }));
+    } };
+  }
   function renderInfo({ x, z }) {
+    if (state.routesOn) { R3.setRoutes(null); state.routesOn = false; }
     const c = state.city, i = c.idx(x, z);
     const parts = [];
     const lv = c.landValue[i], pol = c.pollution[i];
@@ -8414,10 +8512,14 @@ const Snd = (function () {
       if (ctr) ctr.addEventListener('click', () => R3.centerOn(x, z));
       const wk = body.querySelector('[data-walk]');
       if (wk) wk.addEventListener('click', () => { closePanel(); if (R3.canStartAt('walk', x, z)) enterExplore('walk', x, z); else toast('Escolha um lugar livre para andar.', 'warn'); });
+      const rb = body.querySelector('[data-routes]');
+      if (rb) rb.addEventListener('click', () => { const ps = (c.commutePaths || []).filter(p => p.includes(i)); const n = R3.setRoutes(ps); state.routesOn = n > 0; toast(n ? `${n} ${n === 1 ? 'rota passa' : 'rotas passam'} por aqui (em azul, de casa até o trabalho). Toque em outro lugar para esconder.` : 'Nenhuma viagem de casa ao trabalho passa por esta rua agora.', 'info', 6000); closePanel(); });
+      const hb = body.querySelector('[data-hood]'); if (hb) hb.addEventListener('click', () => openPanel('hood', { x, z }));
       const adv = body.querySelector('[data-advisor]');
       if (adv) adv.addEventListener('click', () => openPanel('missions'));
     };
     const common = () => {
+      { const hd = c.hoodAt(x, z); const tags = Object.keys(hd.laws).filter(l => hd.laws[l]).map(l => Sim.HOOD_LAWS[l].ic).join('') + (hd.ind ? Sim.HOOD_IND[hd.ind].ic : ''); parts.push(`<div class="row"><span>Bairro</span><b>${esc(hd.name)} ${tags} <button class="btn small ghost" data-hood>Leis do bairro ›</button></b></div>`); }
       parts.push(`<div class="row"><span>Valor do terreno</span><b>${Math.round(lv * 100)}</b></div><div class="row"><span>Poluição</span><b>${Math.round(pol * 100)}%</b></div>`);
       if (c.trafficNear[i] > 0) parts.push(`<div class="row"><span>Trânsito perto</span><b class="${c.trafficNear[i] > 0.5 ? 'bad' : 'warn'}">${Math.round(c.trafficNear[i] * 100)}%</b></div>`);
       if (c.height[i] > 0) parts.push(`<div class="row"><span>Altura do terreno</span><b>patamar ${c.height[i]}</b></div>`);
@@ -8480,7 +8582,7 @@ const Snd = (function () {
         parts.push(`<div class="row"><span>Trânsito</span><b class="${tr > 1 ? 'bad' : tr > 0.7 ? 'warn' : 'good'}">${Math.round(tr * 100)}% da capacidade</b></div>${bar(tr / 2, tr > 1 ? 'var(--bad)' : 'var(--good)')}`);
         if (tr > 1) parts.push('<p class="sub">Dica: desenhe uma avenida por cima desta rua, ou coloque pontos de ônibus/metrô perto das casas.</p>');
         common();
-        parts.push('<div class="actions"><button class="btn ghost" data-walk>Andar aqui</button><button class="btn danger" data-demolish>Demolir</button></div>');
+        parts.push('<div class="actions"><button class="btn ghost" data-routes>🧭 Ver rotas daqui</button><button class="btn ghost" data-walk>Andar aqui</button><button class="btn danger" data-demolish>Demolir</button></div>');
       }
     } else if (c.zone[i]) {
       const k = Sim.ZK[c.zone[i]];
