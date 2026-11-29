@@ -518,6 +518,21 @@ const Sim = (function () {
     diff: { facil: { name: 'Fácil', money: 40000 }, normal: { name: 'Normal', money: 18000 }, dificil: { name: 'Difícil', money: 9000 } },
   };
 
+  // nomes de bairro: cada região de 8×8 quadras tem o seu
+  const HOODS = ['Jardim das Flores', 'Vila Nova', 'Bela Vista', 'Alto da Serra', 'Parque das Águas', 'Vila São José', 'Santa Rita', 'Boa Esperança', 'Jardim América', 'Vila Mariana', 'Recanto Verde', 'Morada do Sol', 'Jardim Paulista', 'Vila Rica', 'Portal do Lago', 'Jardim Europa', 'Vila Aurora', 'Campo Belo', 'Jardim Primavera', 'Nova Esperança', 'Vila Olímpia', 'Jardim Botânico', 'Bosque dos Ipês', 'Vila Feliz', 'Jardim do Sol', 'Monte Alegre', 'Vila Serena', 'Jardim Itapuã', 'Vale Verde', 'Vila das Palmeiras', 'Cidade Jardim', 'Lagoa Azul', 'Vila Bonita', 'Jardim Imperial', 'Recreio', 'Santa Clara'];
+  const hoodName = (x, z, seed) => HOODS[Math.abs(((x >> 3) * 73856093) ^ ((z >> 3) * 19349663) ^ (seed | 0)) % HOODS.length];
+  // pedidos dos moradores: o que um bairro pode pedir
+  const REQS = [
+    { id: 'park', txt: 'quer uma praça ou parque', kinds: ['park', 'plaza', 'garden', 'playground', 'fountain'], r: 5, tool: 'plaza', cat: 'leisure' },
+    { id: 'school', txt: 'quer uma escola perto', kinds: ['school'], r: 9, tool: 'school', cat: 'services', min: 450 },
+    { id: 'police', txt: 'pede uma delegacia', kinds: ['police'], r: 8, tool: 'police', cat: 'services' },
+    { id: 'fire', txt: 'pede um quartel de bombeiros', kinds: ['fire'], r: 8, tool: 'fire', cat: 'services', min: 200 },
+    { id: 'bus', txt: 'quer um ponto de ônibus', kinds: ['bus', 'metro'], r: 5, tool: 'bus', cat: 'services' },
+    { id: 'health', txt: 'precisa de um hospital', kinds: ['hospital'], r: 11, tool: 'hospital', cat: 'services', min: 1100 },
+    { id: 'shop', txt: 'quer lojas perto de casa', kinds: ['C'], r: 4, tool: 'zoneC', cat: 'zones' },
+    { id: 'play', txt: 'quer um parquinho para as crianças', kinds: ['playground'], r: 6, tool: 'playground', cat: 'leisure', min: 300 },
+  ];
+  const TITLE_PRIZE = [0, 1500, 4000, 8000, 15000, 25000, 50000];
   const cnt = (c, k) => c.buildings.reduce((a, b) => a + (b.kind === k ? 1 : 0), 0);
   const MISSIONS = [
     { id: 'm1', title: 'Primeiros moradores', desc: 'Chegue a 50 habitantes.', reward: 1500, check: c => ({ cur: c.stats.pop, goal: 50, unit: 'habitantes' }) },
@@ -1239,6 +1254,7 @@ const Sim = (function () {
         if (s.pop >= 1200 && this.isUnlocked('hospital') && cv('hospital') < 0.05) add('Sem hospital por perto', -7);
         if (this.policies.green) add('Bairros verdes', 4);
         if (this.policies.culture) add('Agenda cultural', 2);
+        if (this.hoodJoy && this.hoodJoy.some(j => Math.abs(j.x - b.x) <= 8 && Math.abs(j.z - b.z) <= 8)) add('Pedido do bairro atendido', 6);
         for (const a of this.buildings) if (a.kind === 'airport' && !(a.cons > 0)) { const d = Math.hypot(b.x - (a.x + 2), b.z - (a.z + 2)); if (d < 9) add('Barulho do aeroporto', -Math.min(12, (9 - d) * 2)); }
         if (b.level === 3) add('Adensamento', -3);
       } else if (b.kind === 'C') {
@@ -1551,6 +1567,7 @@ const Sim = (function () {
           this.event(`${this.name} virou ${e.title.toLowerCase()}! (${e.pop} habitantes)`, 'good');
         }
       }
+      this.titleAndRequests();
       const unlocked = [];
       for (const kind of SERVICE_KINDS) {
         const d = DEFS[kind];
@@ -1612,6 +1629,39 @@ const Sim = (function () {
       if (s.pop >= 450 && this.isUnlocked('school') && !this.buildings.some(b => b.kind === 'school')) return { ic: '🏫', t: 'Falta escola', d: 'Sem escola as famílias ficam infelizes e as casas não viram prédios. Construa uma escola perto das casas.', cat: 'services', tool: 'school' };
       return null;
     }
+    // marco: subiu de título? festa, prêmio e o que liberou. Pedidos dos bairros: aparecem, vencem ou são atendidos
+    titleAndRequests() {
+      const s = this.stats, ti = TITLES.reduce((a, e, k) => this.maxPop >= e.pop ? k : a, 0);
+      if (this.flags.titleIdx === undefined) this.flags.titleIdx = ti;
+      if (ti > this.flags.titleIdx) {
+        const from = TITLES[this.flags.titleIdx].pop, prize = TITLE_PRIZE[ti] || 0;
+        const libs = Object.keys(DEFS).filter(k => DEFS[k].unlock && DEFS[k].unlock > from && DEFS[k].unlock <= TITLES[ti].pop).map(k => DEFS[k].name);
+        const nxt = TITLES[ti + 1];
+        this.money += prize; this.flags.titleIdx = ti;
+        this.celebrate = { title: TITLES[ti].title, prize, libs, next: nxt ? nxt.title + ' com ' + nxt.pop.toLocaleString('pt-BR') + ' habitantes' : null };
+      }
+      if (!this.requests) this.requests = [];
+      // atendidos / vencidos
+      for (let k = this.requests.length - 1; k >= 0; k--) {
+        const q = this.requests[k], R = REQS.find(e => e.id === q.id); if (!R) { this.requests.splice(k, 1); continue; }
+        const ok = this.buildings.some(b => R.kinds.includes(b.kind) && !(b.cons > 0) && Math.abs(b.x - q.x) <= R.r && Math.abs(b.z - q.z) <= R.r);
+        if (ok) { this.money += q.prize; this.requests.splice(k, 1); this.counters.reqDone = (this.counters.reqDone || 0) + 1; this.hoodJoy = this.hoodJoy || []; this.hoodJoy.push({ x: q.x, z: q.z, m: 12 }); this.event(`🙌 ${q.hood} adorou! Pedido atendido: +${'$'} ${q.prize.toLocaleString('pt-BR')} e moradores mais felizes por um ano.`, 'good', q.x, q.z); continue; }
+        if (--q.left <= 0) { this.requests.splice(k, 1); this.event(`😕 ${q.hood} ficou sem o que pediu (${R.txt.replace(/^(quer|pede|precisa de) /, '')}).`, 'warn', q.x, q.z); }
+      }
+      if (this.hoodJoy) this.hoodJoy = this.hoodJoy.filter(j => --j.m > 0);
+      // pedido novo de vez em quando
+      if (s.pop >= 80 && this.requests.length < 2 && Math.random() < 0.12) {
+        const homes = this.buildings.filter(b => b.kind === 'R' && !(b.cons > 0) && !b.abandoned); if (!homes.length) return;
+        const h = homes[Math.floor(Math.random() * homes.length)];
+        const opts = REQS.filter(R => (!R.min || s.pop >= R.min) && (DEFS[R.tool] ? this.isUnlocked(R.tool) : true) && !this.requests.some(q => q.id === R.id) &&
+          !this.buildings.some(b => R.kinds.includes(b.kind) && Math.abs(b.x - h.x) <= R.r && Math.abs(b.z - h.z) <= R.r));
+        if (!opts.length) return;
+        const R = opts[Math.floor(Math.random() * opts.length)], hood = hoodName(h.x, h.z, this.seed), prize = Math.round((800 + s.pop * 0.6) / 50) * 50;
+        this.requests.push({ id: R.id, x: h.x, z: h.z, hood, left: 12, prize });
+        this.event(`📣 ${hood} ${R.txt}. Prazo: 1 ano. Prêmio: ${'$'} ${prize.toLocaleString('pt-BR')}.`, 'info', h.x, h.z);
+      }
+    }
+    requestList() { return (this.requests || []).map(q => { const R = REQS.find(e => e.id === q.id) || {}; return Object.assign({}, q, { txt: R.txt, tool: R.tool, cat: R.cat, r: R.r }); }); }
     missionStatus() {
       const m = MISSIONS[this.missionIdx]; if (!m) return null;
       const r = m.check(this);
@@ -1688,7 +1738,7 @@ const Sim = (function () {
         terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), road: enc(this.road), owned: enc(this.owned),
         buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0]),
         milestones: this.milestones.slice(), loans: this.loans.map(l => ({ ...l })), demand: { ...this.demand },
-        flags: { ...this.flags }, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
+        flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
         log: this.log.slice(-40), view: view || null, savedAt: Date.now(),
       };
     }
@@ -1717,7 +1767,7 @@ const Sim = (function () {
       }
       c._groups = null; c._grpDirty = true;     // os conjuntos são recalculados com os prédios já carregados
       c.milestones = data.milestones || []; c.loans = data.loans || []; c.demand = data.demand || c.demand;
-      c.citsSave = Array.isArray(data.cits) ? data.cits : null; c.flags = Object.assign(c.flags, data.flags || {}); c.policies = data.policies || {}; c.history = data.history || [];
+      c.citsSave = Array.isArray(data.cits) ? data.cits : null; c.flags = Object.assign(c.flags, data.flags || {}); c.policies = data.policies || {}; c.requests = Array.isArray(data.requests) ? data.requests : []; c.hoodJoy = Array.isArray(data.hoodJoy) ? data.hoodJoy : []; c.history = data.history || [];
       c.missionIdx = data.missionIdx || 0; c.achievements = data.achievements || []; c.counters = Object.assign(c.counters, data.counters || {});
       c.log = data.log || [];
       if (Array.isArray(data.curves)) for (const r of data.curves) { c.curves.set(r[0], { ax: r[1], az: r[2], bx: r[3], bz: r[4], shape: r[5] ? 'diag' : 'curve', sx: !!r[6] }); if (r[0] >= c.nextCurve) c.nextCurve = r[0] + 1; }
@@ -6558,8 +6608,26 @@ const R3 = (function () {
     return { g, pts };
   }
   let showNight = false, showT = 0;
+  // balões de pedido dos moradores: um pino laranja balançando sobre o bairro que pediu
+  const reqPins = new Map(); let reqT = 0;
+  function updateReqPins(dt) {
+    reqT += dt; const list = city.requests || [], keep = new Set();
+    for (const q of list) {
+      const key = q.id + ':' + q.x + ',' + q.z; keep.add(key); let m = reqPins.get(key);
+      if (!m) {
+        m = new THREE.Group();
+        const ball = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10), new THREE.MeshBasicMaterial({ color: 0xff8a1f })); ball.position.y = 0.32; m.add(ball);
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); dot.position.set(0, 0.32, 0.15); m.add(dot);
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.2, 10).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: 0xff8a1f })); tip.position.y = 0.12; m.add(tip);
+        const i = city.idx(q.x, q.z), b = city.bmap.get(city.bld[i]); m.userData.y = (b ? b.h * TH : 0) + 0.75 + (b && b.kind === 'R' ? (b.level || 1) * 0.35 : 0.2);
+        m.position.set(q.x - HW + 0.5, m.userData.y, q.z - HH + 0.5); scene.add(m); reqPins.set(key, m);
+      }
+      m.position.y = m.userData.y + Math.sin(reqT * 2.4) * 0.08; m.rotation.y = reqT * 1.2; m.scale.setScalar(Math.max(0.8, Math.min(3, (cam.dist || 20) / 14)));
+    }
+    for (const [k, m] of reqPins) if (!keep.has(k)) { scene.remove(m); reqPins.delete(k); }
+  }
   function updateFestive(dt) {
-    festT -= dt; blinkT += dt;
+    festT -= dt; blinkT += dt; updateReqPins(dt);
     // agenda cultural: em boa parte das noites tem show com fogos numa praça, parque, orla ou estádio
     if (nightK > 0.75) {
       if (!showNight) { showNight = true; showT = city.policies && city.policies.culture && Math.random() < 0.6 ? 4 + Math.random() * 20 : -1; }
@@ -7538,7 +7606,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":52,"date":"2026-11-28","notes":["A cidade cresce bem mais rápido no começo: lote zoneado é construído em poucos meses (antes levava anos) e os moradores se mudam mais depressa.","Desemprego agora puxa a procura por lojas e indústria (as zonas novas enchem), e o aviso de lotes de casas aparece antes de faltar.","Quando os moradores ficam infelizes (felicidade abaixo de 42%), o aviso no topo mostra o que mais incomoda e o Resolver leva à solução (aterro, escola, hospital, polícia, parque...).","Aviso \"por que a cidade não cresce\": quando falta energia, água, lote de casa, emprego, loja, indústria ou escola, aparece no topo com o motivo; toque nele e depois em Resolver para ir direto à ferramenta certa. O conselheiro (Metas) mostra isso primeiro.","Mais desafio: no Normal começa com menos dinheiro e os serviços custam mais por mês; sem escola as famílias ficam infelizes e as casas não viram prédios; sem hospital (cidade maior) também pesa.","Missões sem trava: polícia e bombeiros liberam com 50 habitantes e a universidade com 2.000; prêmios das missões 3× maiores; e cada liberação nova aparece em destaque."]};
+  const APP_VERSION = {"v":53,"date":"2026-11-28","notes":["Marcos com festa: ao virar Povoado, Cidade pequena, Cidade, Cidade grande... aparece uma comemoração com prêmio em dinheiro e a lista do que foi liberado.","Pedidos dos moradores: de vez em quando um bairro (com nome, como Bela Vista ou Lagoa Azul) pede algo — praça, escola, delegacia, ônibus, lojas, parquinho, hospital. Um balão laranja marca o lugar; atenda em até 1 ano para ganhar prêmio e deixar o bairro mais feliz. Os pedidos ficam em Metas, com o botão Ver.","A cidade cresce bem mais rápido no começo: lote zoneado é construído em poucos meses (antes levava anos) e os moradores se mudam mais depressa.","Desemprego agora puxa a procura por lojas e indústria (as zonas novas enchem), e o aviso de lotes de casas aparece antes de faltar.","Quando os moradores ficam infelizes (felicidade abaixo de 42%), o aviso no topo mostra o que mais incomoda e o Resolver leva à solução (aterro, escola, hospital, polícia, parque...)."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -8210,6 +8278,10 @@ const Snd = (function () {
     else if (c.money < 0) { w = '💸 Caixa negativo'; wk = 'budget'; } else if (s.congestion > 0.3) { w = '🚗 Trânsito pesado'; wk = 'issue'; }
     else if (s.issues && s.issues.length && s.issues[0].w >= 8) { w = `⚠️ ${s.issues[0].label}`; wk = 'issue'; }
     warn.textContent = w; warn.hidden = !w; warn.dataset.kind = wk;
+    if (c.celebrate && !state.panel && $('#modal').hidden) {
+      const cb = c.celebrate; c.celebrate = null; sfx('money');
+      openModal(`<h2>🎉 Agora você é ${esc(cb.title)}!</h2><p>Os moradores comemoram com fogos.${cb.prize ? ` A cidade ganhou um prêmio de <b>${fmt(cb.prize)}</b>.` : ''}</p>${cb.libs.length ? `<h4>Liberado para construir</h4><ul class="notes">${cb.libs.map(n => `<li>🔓 ${esc(n)}</li>`).join('')}</ul>` : ''}${cb.next ? `<p class="sub">Próximo marco: ${esc(cb.next)}.</p>` : ''}<div class="actions"><button class="btn" id="cb-ok">Bora!</button></div>`, card => card.querySelector('#cb-ok').addEventListener('click', closeModal));
+    }
     const ms = c.missionStatus(); const mc = $('#mission-chip');
     if (ms) { mc.hidden = false; mc.textContent = `🎯 ${ms.mission.title}: ${ms.cur.toLocaleString('pt-BR')}/${ms.goal.toLocaleString('pt-BR')}`; } else mc.hidden = true;
     const rain = R3.getRain ? R3.getRain() : 0;
@@ -8448,6 +8520,8 @@ const Snd = (function () {
     const c = state.city;
     const parts = [advisorHtml()];
     const ms = c.missionStatus();
+    const rq = c.requestList();
+    parts.push('<h4>Pedidos dos moradores</h4>' + (rq.length ? rq.map((q, k) => `<div class="mission"><div class="row"><span>📣 <b>${esc(q.hood)}</b> ${esc(q.txt)}</span></div><div class="row"><span class="sub">Faltam ${q.left} ${q.left === 1 ? 'mês' : 'meses'} · prêmio ${fmt(q.prize)}</span><button class="btn small" data-req="${k}">Ver</button></div></div>`).join('') : '<p class="sub">Nenhum pedido agora. De vez em quando um bairro pede algo: atenda dentro do prazo e ganhe prêmio e moradores mais felizes.</p>'));
     parts.push('<h4>Missões</h4>');
     if (ms) {
       const m = ms.mission;
@@ -8460,7 +8534,9 @@ const Snd = (function () {
       const got = c.achievements.includes(a.id);
       return `<div class="ach-card ${got ? 'got' : ''}"><b>${got ? '🏆' : '🔒'} ${esc(a.title)}</b><small>${esc(a.desc)}</small></div>`;
     }).join('') + '</div>');
-    return { title: 'Metas e conselheiro', html: parts.join('') };
+    return { title: 'Metas e conselheiro', html: parts.join(''), after: body => {
+      body.querySelectorAll('[data-req]').forEach(el => el.addEventListener('click', () => { const q = rq[+el.dataset.req]; if (!q) return; closePanel(); R3.centerOn(q.x, q.z); if (q.cat) { selectCat(q.cat); if (q.tool) setTool(q.tool); } toast(`${q.hood} ${q.txt}: construa a até ${q.r} quadras daqui.`, 'info', 5000); }));
+    } };
   }
 
   function renderNews() {
