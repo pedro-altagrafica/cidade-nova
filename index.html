@@ -339,7 +339,7 @@ const Sim = (function () {
   const Z = { NONE: 0, R: 1, C: 2, I: 3 };
   const ZK = ['', 'R', 'C', 'I'];
   const MONTH_STEPS = 10;
-  const GROWTH_P = 0.02;
+  const GROWTH_P = 0.065;
   const COV_KINDS = ['police', 'fire', 'school', 'university', 'hospital', 'park', 'bus', 'metro', 'garbage', 'stadium', 'parking'];
 
   const ROADS = {
@@ -1329,7 +1329,7 @@ const Sim = (function () {
         let target = clamp(0.45 + 0.45 * this.demand[b.kind] + (b.happy - 50) / 150, 0.05, 1);
         if (!b.powered || !b.watered) target = 0.12;
         if (b.abandoned || b.burning) target = 0.03;
-        b.occ += (target - b.occ) * 0.2;
+        b.occ += (target - b.occ) * (s.pop < 1500 ? 0.3 : 0.2);
         if (b.happy < 25) b.badMonths++; else b.badMonths = Math.max(0, b.badMonths - 1);
         if (!b.abandoned && b.badMonths >= 6) {
           b.abandoned = true; b.occ = 0.03; this.markChunk(b.x, b.z); this.dirty.buildings = true;
@@ -1492,6 +1492,7 @@ const Sim = (function () {
       let R = 0.35 + (s.jobsCap - workers) / Math.max(60, workers) * 0.5 + (s.happyR - 50) / 100 * 0.4 - (tax - 9) * 0.04;
       let C = 0.2 + (pop * 0.3 - cCap) / Math.max(50, cCap) * 0.5 + (s.happyC - 50) / 100 * 0.3 - (tax - 9) * 0.04;
       let I = 0.25 + (pop * 0.35 - iCap) / Math.max(50, iCap) * 0.5 + (s.happyI - 50) / 100 * 0.3 - (tax - 9) * 0.04;
+      { const un = s.unemp || 0; if (un > 0.05) { C += un * 0.7; I += un * 0.9; } }   // gente sem trabalho puxa lojas e fábricas
       if (this.policies.industry) { I += 0.25; C += 0.1; }
       const hub = this.hubs();
       if (hub.airport) { C += 0.2; I += 0.08; R += 0.05; }
@@ -1599,7 +1600,12 @@ const Sim = (function () {
       if (s.powerShort) return { ic: '⚡', t: 'Falta energia', d: 'Sem energia as obras novas não terminam e prédios podem ser abandonados. Construa mais uma usina (eólica ou solar).', cat: 'energy', tool: 'wind' };
       if (s.waterShort) return { ic: '💧', t: 'Falta água', d: 'A água não dá para todo mundo. Construa mais uma caixa d\'água.', cat: 'energy', tool: 'water' };
       if ((s.noServ || 0) > 6) return { ic: '🔌', t: 'Lotes sem energia ou água', d: 'Tem área zoneada fora do alcance da energia ou da água. Ponha uma usina ou caixa d\'água mais perto (use o mapa de energia em Mapas).', cat: 'energy', tool: 'water' };
-      if (d.R > 0.2 && f.R < 2) return { ic: '🏠', t: 'Faltam lotes de casas', d: 'Tem gente querendo morar na cidade, mas não sobrou lote de casa. Zoneie mais casas perto de uma rua.', cat: 'zones', tool: 'zoneR' };
+      if ((s.happy || 50) < 42 && s.issues && s.issues.length) {
+        const top = s.issues[0].label, FIX = [['Lixo', 'landfill', 'services', 'Construa um aterro ou uma reciclagem para o lixo ser recolhido.'], ['escola', 'school', 'services', 'Construa uma escola perto das casas.'], ['hospital', 'hospital', 'services', 'Construa um hospital perto das casas.'], ['Crimin', 'police', 'services', 'Ponha uma delegacia perto dos bairros com mais crime.'], ['Polui', 'park', 'leisure', 'Afaste a indústria das casas e ponha parques e árvores no meio.'], ['Trânsito', 'avenue', 'roads', 'Troque ruas cheias por avenidas e ponha ônibus ou metrô.'], ['Imposto', null, null, 'Baixe um pouco o imposto no Orçamento.'], ['Desemprego', 'zoneC', 'zones', 'Zoneie lojas e indústria para criar empregos.'], ['Parques', 'park', 'leisure', 'Construa parques e praças perto das casas.']];
+        const fx = FIX.find(q => top.includes(q[0]));
+        return { ic: '😟', t: 'Moradores insatisfeitos', d: `Felicidade em ${Math.round(s.happy)}%. O que mais incomoda: ${top.toLowerCase()}. ${fx ? fx[3] : 'Veja o conselheiro em Metas.'}`, cat: fx ? fx[2] : null, tool: fx ? fx[1] : null };
+      }
+      if ((d.R > 0.2 && f.R < 2) || (d.R > 0.6 && f.R < Math.max(4, s.pop / 50))) return { ic: '🏠', t: 'Faltam lotes de casas', d: 'Tem gente querendo morar na cidade, mas não sobrou lote de casa. Zoneie mais casas perto de uma rua.', cat: 'zones', tool: 'zoneR' };
       if (s.unemp > 0.15) { const ind = d.I >= d.C; return { ic: '💼', t: 'Desemprego alto', d: `${Math.round(s.unemp * 100)}% dos moradores estão sem trabalho. Zoneie ${ind ? 'indústria (longe das casas)' : 'lojas'} para criar empregos.`, cat: 'zones', tool: ind ? 'zoneI' : 'zoneC' }; }
       if (d.C > 0.25 && f.C < 2) return { ic: '🏪', t: 'Faltam lojas', d: 'Os moradores querem comprar perto de casa. Zoneie mais lojas.', cat: 'zones', tool: 'zoneC' };
       if (d.I > 0.25 && f.I < 2) return { ic: '🏭', t: 'Falta indústria', d: 'Há procura por fábricas e galpões. Zoneie indústria longe das casas.', cat: 'zones', tool: 'zoneI' };
@@ -7532,7 +7538,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":51,"date":"2026-11-28","notes":["Aviso \"por que a cidade não cresce\": quando falta energia, água, lote de casa, emprego, loja, indústria ou escola, aparece no topo com o motivo; toque nele e depois em Resolver para ir direto à ferramenta certa. O conselheiro (Metas) mostra isso primeiro.","Mais desafio: no Normal começa com menos dinheiro e os serviços custam mais por mês; sem escola as famílias ficam infelizes e as casas não viram prédios; sem hospital (cidade maior) também pesa.","Missões sem trava: polícia e bombeiros liberam com 50 habitantes e a universidade com 2.000; prêmios das missões 3× maiores; e cada liberação nova aparece em destaque.","Pedestres andam menos em bando: cada um escolhe entre os vários lugares perto (não todos o mesmo), o mesmo prédio solta gente aos poucos, menos duplas grudadas e cada um com seu passo e seu lado da calçada."]};
+  const APP_VERSION = {"v":52,"date":"2026-11-28","notes":["A cidade cresce bem mais rápido no começo: lote zoneado é construído em poucos meses (antes levava anos) e os moradores se mudam mais depressa.","Desemprego agora puxa a procura por lojas e indústria (as zonas novas enchem), e o aviso de lotes de casas aparece antes de faltar.","Quando os moradores ficam infelizes (felicidade abaixo de 42%), o aviso no topo mostra o que mais incomoda e o Resolver leva à solução (aterro, escola, hospital, polícia, parque...).","Aviso \"por que a cidade não cresce\": quando falta energia, água, lote de casa, emprego, loja, indústria ou escola, aparece no topo com o motivo; toque nele e depois em Resolver para ir direto à ferramenta certa. O conselheiro (Metas) mostra isso primeiro.","Mais desafio: no Normal começa com menos dinheiro e os serviços custam mais por mês; sem escola as famílias ficam infelizes e as casas não viram prédios; sem hospital (cidade maior) também pesa.","Missões sem trava: polícia e bombeiros liberam com 50 habitantes e a universidade com 2.000; prêmios das missões 3× maiores; e cada liberação nova aparece em destaque."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -8215,7 +8221,7 @@ const Snd = (function () {
     sfx('click');
     if (k === 'fire') { const b = c.buildings.find(b => b.burning); if (b) { if (state.explore) exitExplore(); R3.centerOn(b.x, b.z); openPanel('info', { x: b.x, z: b.z }); return; } }
     if (k === 'budget') { togglePanel('budget'); return; }
-    if (k === 'block') { const bl = c.stats.block; if (bl) { toast(bl.d, 'warn', 9000, { label: 'Resolver', fn: () => { if (state.explore) exitExplore(); closePanel(); selectCat(bl.cat); if (bl.tool) setTool(bl.tool); } }); return; } }
+    if (k === 'block') { const bl = c.stats.block; if (bl) { if (bl.cat) toast(bl.d, 'warn', 9000, { label: 'Resolver', fn: () => { if (state.explore) exitExplore(); closePanel(); selectCat(bl.cat); if (bl.tool) setTool(bl.tool); } }); else toast(bl.d, 'warn', 9000); return; } }
     togglePanel('missions');
   }
 
