@@ -99,6 +99,10 @@ small { color: var(--muted); }
 .toast.act { display: flex; flex-wrap: nowrap; gap: 8px; align-items: center; }
 .toast.act span { flex: 1 1 auto; min-width: 0; }
 .toast.act .btn.small { padding: 4px 9px; font-size: 11.5px; }
+.toast.halt { border-left-color: var(--bad); cursor: default; display: flex; flex-direction: column; gap: 6px; }
+.toast.halt .halt-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.toast.halt .btn.small { padding: 6px 12px; font-size: 12.5px; }
+.toast.halt .halt-off { margin-left: auto; font-size: 11px; color: inherit; opacity: 0.7; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 
 /* ---------- barra de ferramentas ---------- */
@@ -1002,6 +1006,53 @@ const Sim = (function () {
       return id;
     }
 
+    // rua inteira a partir de uma quadra: segue a rua nos dois sentidos, atravessa cruzamentos em linha reta
+    // e para onde ela termina, faz T ou vira esquina (só ruas e avenidas da cidade, não a rodovia)
+    streetRun(x, z, max) {
+      if (!this.inb(x, z)) return [];
+      const i0 = this.idx(x, z), isSt = i => this.road[i] === 1 || this.road[i] === 2;
+      if (!isSt(i0)) return [];
+      max = max || 80;
+      const D = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      const nbrs = (cx, cz) => { const i = this.idx(cx, cz), out = []; for (const [dx, dz] of D) { const nx = cx + dx, nz = cz + dz; if (!this.inb(nx, nz)) continue; const j = this.idx(nx, nz); if (isSt(j) && this.roadConn(i, j)) out.push([dx, dz]); } return out; };
+      const seen = new Set([i0]), out = [{ x, z }];
+      const n0 = nbrs(x, z);
+      let starts;
+      if (n0.length <= 2) starts = n0;
+      else { const hx = n0.filter(d => d[0]), hz = n0.filter(d => d[1]); starts = hx.length === 2 ? hx : hz.length === 2 ? hz : [n0[0]]; }
+      for (const s of starts) {
+        let cx = x, cz = z, dir = s;
+        while (out.length < max) {
+          const nx = cx + dir[0], nz = cz + dir[1]; if (!this.inb(nx, nz)) break;
+          const j = this.idx(nx, nz); if (seen.has(j) || !isSt(j)) break;
+          seen.add(j); out.push({ x: nx, z: nz }); cx = nx; cz = nz;
+          const nb = nbrs(cx, cz).filter(d => !(d[0] === -dir[0] && d[1] === -dir[1]));
+          if (!nb.length) break;
+          if (nb.length === 1) { dir = nb[0]; continue; }                   // curva ou continuação
+          const st = nb.find(d => d[0] === dir[0] && d[1] === dir[1]);     // cruzamento: segue reto
+          if (!st) break; dir = st;
+        }
+      }
+      return out;
+    }
+    // lotes vazios dos dois lados da rua inteira (até 2 quadras de fundo), para zonear com um toque
+    streetLots(x, z, zk) {
+      const run = this.streetRun(x, z); if (!run.length) return { run, lots: [] };
+      const zv = Z[zk], seen = new Set(), lots = [];
+      for (const r of run) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        for (let k = 1; k <= 2; k++) {
+          const nx = r.x + dx * k, nz = r.z + dz * k; if (!this.inb(nx, nz)) break;
+          const j = this.idx(nx, nz);
+          if (this.road[j] || this.rail[j] || this.terrain[j] === T.WATER || this.bld[j] >= 0) break;
+          if (seen.has(j)) continue; seen.add(j);
+          if (!this.isOwned(nx, nz)) continue;
+          if (this.zone[j] && this.zone[j] !== zv) continue;   // não troca a zona que já existe
+          lots.push({ x: nx, z: nz });
+        }
+      }
+      return { run, lots };
+    }
+
     setZone(x, z, zk, dens) {
       if (!this.inb(x, z)) return { ok: false };
       const i = this.idx(x, z);
@@ -1619,7 +1670,7 @@ const Sim = (function () {
           if (Math.random() < risk) {
             b.burning = true; b.fireMonths = 0; this.counters.fires++;
             this.markChunk(b.x, b.z); this.dirty.buildings = true;
-            this.event(`🔥 Incêndio em ${LEVEL_NAMES[b.kind][b.level - 1].toLowerCase()}!${fc < 0.25 ? ' Não há bombeiros no alcance: construa um quartel a até 9 quadras.' : ' Os bombeiros estão a caminho.'}`, 'warn', b.x, b.z, 'urgent');
+            this.event(`🔥 Incêndio em ${LEVEL_NAMES[b.kind][b.level - 1].toLowerCase()}!${fc < 0.25 ? ' Não há bombeiros no alcance: construa um quartel a até 9 quadras.' : ' Os bombeiros estão a caminho.'}`, 'warn', b.x, b.z, 'urgent', fc < 0.25);
             burning++;
           }
         }
@@ -1851,7 +1902,7 @@ const Sim = (function () {
         for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, nz = z + dz; if (!this.inb(nx, nz)) continue; const j = nz * W + nx; if (seen.has(j) || this.terrain[j] === T.WATER || this.waterDist[j] > 3 || this.height[j] > h0 || Math.abs(nx - x0) + Math.abs(nz - z0) > 8) continue; seen.add(j); q.push(j); } }
       for (const b of this.buildings) delete b._fl;
       this.floodVer = (this.floodVer || 0) + 1;
-      this.event(`🌊 Enchente! A chuva forte alagou ${n} quadras perto da água${hit ? ` e atingiu ${hit} prédios` : ''}. ${months > 1 ? 'Bombeiros por perto ajudam a água baixar mais rápido.' : 'Os bombeiros já estão ajudando.'}`, 'warn', x0, z0, 'urgent');
+      this.event(`🌊 Enchente! A chuva forte alagou ${n} quadras perto da água${hit ? ` e atingiu ${hit} prédios` : ''}. ${months > 1 ? 'Bombeiros por perto ajudam a água baixar mais rápido.' : 'Os bombeiros já estão ajudando.'}`, 'warn', x0, z0, 'urgent', true);
       return { ok: true, n, x: x0, z: z0 };
     }
     triggerFire() {
@@ -1860,7 +1911,7 @@ const Sim = (function () {
       const b0 = list[Math.floor(Math.random() * list.length)]; let n = 0;
       for (const b of list) if (Math.abs(b.x - b0.x) <= 2 && Math.abs(b.z - b0.z) <= 2 && (b === b0 || Math.random() < 0.75) && n < 6) { b.burning = true; b.fireMonths = 0; this.markChunk(b.x, b.z); n++; }
       this.dirty.buildings = true;
-      this.event(`🔥 Incêndio grande! O fogo pegou ${n > 1 ? `em ${n} prédios de uma vez` : 'num prédio e pode se espalhar'}. Bombeiros perto apagam mais rápido.`, 'warn', b0.x, b0.z, 'urgent');
+      this.event(`🔥 Incêndio grande! O fogo pegou ${n > 1 ? `em ${n} prédios de uma vez` : 'num prédio e pode se espalhar'}. Bombeiros perto apagam mais rápido.`, 'warn', b0.x, b0.z, 'urgent', true);
       return { ok: true, n, x: b0.x, z: b0.z };
     }
     // o que está segurando o crescimento agora, com o que fazer (categoria e ferramenta)
@@ -2004,8 +2055,10 @@ const Sim = (function () {
       return { mission: m, cur: Math.min(r.cur, r.goal), goal: r.goal, unit: r.unit, done: r.ok !== undefined ? r.ok : r.cur >= r.goal, hint: r.hint, idx: this.missionIdx };
     }
 
-    event(text, kind, x, z, pri) {
+    // halt: emergência que pede ação do jogador (o jogo pode pausar sozinho)
+    event(text, kind, x, z, pri, halt) {
       const e = { text, kind: kind || 'info', x, z, y: this.year, m: this.month, pri: pri || 'notice' };
+      if (halt) e.halt = true;
       this.events.push(e); this.log.push(e); if (this.log.length > 80) this.log.shift();
     }
 
@@ -8289,7 +8342,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":72,"date":"2026-11-28","notes":["⚠️ Novo botão “O que resolver agora” (ao lado do 📰): lista os problemas da cidade do mais urgente para o menos, cada um com 📍 Ir (leva até o lugar) e 🛠️ Resolver (abre a ferramenta certa). O número no botão mostra quantos estão pedindo atenção.","Área antes de construir: ao escolher hospital, escola, polícia etc., a área de todos os que já existem aparece no mapa; ao marcar o lugar, aparece a área do novo e quantas casas sem o serviço ele passa a atender.","📦 Mover prédio de serviço: no painel do prédio (ou segurando o dedo nele), Mover leva para outro lugar por 10% do preço, sem demolir.","Segure o dedo num prédio para abrir um menu rápido: Abrir, Área atendida, Mover, Girar e Demolir.","🗺️ Mini-mapa no canto: toque nele para ir a qualquer parte da cidade; ▾ esconde.","🚜 Demolir ficou fácil: botão próprio na barra de baixo, e um toque num prédio já derruba (casa, loja ou indústria sai junto com a zona, para não nascer outra no lugar). Errou? ↶ Desfazer. No painel do prédio: “Demolir e tirar a zona” ou “Só o prédio”."]};
+  const APP_VERSION = {"v":73,"date":"2026-11-30","notes":["⏸ Pausa automática nas emergências: incêndio sem bombeiros por perto, enchente ou incêndio grande param o jogo sozinho, com um aviso pequeno no topo. 📍 Ver leva até o lugar e ▶ Continuar volta na mesma velocidade. Não quer? Toque em “não pausar mais” ou desligue no Menu.","🏘️ Zonear a rua inteira com um toque: com Casas, Lojas, Indústria ou outra zona escolhida, toque numa rua. Os lotes livres dos dois lados (até 2 quadras de fundo) aparecem marcados com o preço; toque de novo na rua para zonear. A rua é seguida até onde termina ou vira esquina, atravessando cruzamentos. Zonas que já existem não são trocadas."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -8301,7 +8354,7 @@ const Snd = (function () {
     city: null, speed: 1, tool: 'hand', cat: 'hand', rot: 0, overlay: null, acc: 0, last: 0, hudTimer: 0, panel: null, panelArg: null,
     drag: null, pointers: new Map(), gesture: null, hoverTile: null, explore: null, look: null, joyActive: false,
     pending: null, unread: 0, coverFromPanel: false, rainLvl: -1,
-    settings: { shadows: true, quality: 'auto', tutorialSeen: false, style: 'tropical', sfx: true, music: true, confirmBuild: true, notify: 'important' },
+    settings: { shadows: true, quality: 'auto', tutorialSeen: false, style: 'tropical', sfx: true, music: true, confirmBuild: true, notify: 'important', autoPause: true },
     lastToastAt: 0, lastToastText: '', lastToastTextAt: 0,
     db: null, cloudDoc: null, downloads: null, dbDirty: false, lastCloudSave: 0, cloudSaving: false, monthsSinceSave: 0,
   };
@@ -8322,7 +8375,7 @@ const Snd = (function () {
   }
   function toast(text, kind, ms, action) {
     const box = $('#toasts');
-    for (const old of [...box.children]) dismissToast(old);
+    for (const old of [...box.children]) if (!old.classList.contains('halt')) dismissToast(old);
     const el = document.createElement('div'); el.className = 'toast ' + (kind || 'info') + (action ? ' act' : ''); el.dataset.text = text;
     if (action) {
       const sp = document.createElement('span'); sp.textContent = text; el.appendChild(sp);
@@ -8360,19 +8413,42 @@ const Snd = (function () {
     if (key === state.lastToastKey && now - state.lastToastTextAt < 90000) return false;
     return now - state.lastToastAt > (mode === 'all' ? 4000 : 12000);
   }
+  // pausa automática: incêndio sem bombeiros, enchente ou incêndio grande param o jogo com um aviso discreto
+  function canHalt(now) {
+    return state.settings.autoPause !== false && (state.speed || 0) > 0 && !state.explore && !state.introOn && !document.hidden
+      && now - (state.lastHaltAt || -1e9) > 45000;
+  }
+  function hideHalt() { const el = document.getElementById('halt'); if (el) el.remove(); state.halted = false; }
+  function resumeFromHalt() { const v = state.haltPrev || 1; hideHalt(); setSpeed(v); state.lastHaltAt = performance.now(); sfx('click'); }
+  function showHalt(e) {
+    state.haltPrev = state.speed || 1; setSpeed(0); state.halted = true; state.lastHaltAt = performance.now();
+    hideHalt(); state.halted = true;
+    const el = document.createElement('div'); el.id = 'halt'; el.className = 'toast warn halt'; el.setAttribute('role', 'status');
+    const t = document.createElement('div'); t.className = 'halt-txt'; t.textContent = '⏸ Jogo pausado. ' + e.text; el.appendChild(t);
+    const row = document.createElement('div'); row.className = 'halt-row';
+    const mk = (lb, cls, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small' + (cls ? ' ' + cls : ''); b.textContent = lb; b.addEventListener('click', ev => { ev.stopPropagation(); fn(); }); row.appendChild(b); return b; };
+    if (e.x !== undefined && e.x !== null) mk('📍 Ver', 'ghost', () => goTo(e.x, e.z));
+    mk('▶ Continuar', '', resumeFromHalt);
+    const off = document.createElement('a'); off.href = '#'; off.className = 'halt-off'; off.textContent = 'não pausar mais';
+    off.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); state.settings.autoPause = false; saveSettings(); resumeFromHalt(); toast('Pausa automática desligada. Dá para religar no Menu.', 'info', 3500); if (state.panel === 'menu') renderPanel(); });
+    row.appendChild(off); el.appendChild(row);
+    const box = $('#toasts'); box.insertBefore(el, box.firstChild);
+  }
   function flushEvents() {
     const c = state.city; if (!c.events.length) return;
-    const now = performance.now(); let shown = false;
+    const now = performance.now(); let shown = false, halt = null;
     for (const e of c.events) {
       if (e.pri !== 'log' && (e.kind !== 'info' || /^(🎯|🏆|🎉|🔓|📣|🙌)/.test(e.text))) state.unread++;   // o contador do jornal só conta o que importa
       if (e.text.startsWith('🎯')) sfx('mission'); else if (e.text.startsWith('🏆')) sfx('achievement');
       else if (e.pri === 'urgent') sfx(e.text.includes('a caminho') ? 'siren' : 'fire');
+      if (e.halt && !halt && canHalt(now)) { halt = e; continue; }
       if (shown || !wantsToast(e, now)) continue;
       const action = (e.x !== undefined && e.x !== null) ? { label: 'Ver', fn: () => goTo(e.x, e.z) } : null;
       toast(e.text, e.kind, action ? 10000 : e.pri === 'urgent' ? 6000 : e.kind === 'warn' ? 5000 : 3500, action);
       state.lastToastText = e.text; state.lastToastKey = e.text.slice(0, 18); state.lastToastTextAt = now; if (e.pri === 'urgent') state.lastUrgentAt = now; shown = true;
     }
     c.events.length = 0;
+    if (halt) showHalt(halt);
     updateNewsBadge();
     if (state.panel === 'news') renderPanel();
   }
@@ -8480,7 +8556,7 @@ const Snd = (function () {
   }
   function refreshToolLocks() { renderSubbar(); }
   function toolHint(id) {
-    const t = TOOLS[id]; if (t && t.hint) return t.hint;
+    const t = TOOLS[id]; if (t && t.hint) return ZONE_OF[id] ? t.hint + ' Atalho: toque numa rua para zonear a rua inteira, dos dois lados.' : t.hint;
     const how = confirmMode() ? 'Toque no mapa para escolher o lugar e toque de novo no mesmo lugar para construir; 🔄 gira.' : 'Toque no mapa para construir (🔄 gira).';
     const d = DEFS[id];
     if (d) {
@@ -8654,6 +8730,7 @@ const Snd = (function () {
   function pendingTiles(pd) {
     if (pd.mode === 'line') return shapeTiles(pd);
     if (pd.mode === 'rect') return rectTiles(pd.a, pd.b || pd.a);
+    if (pd.mode === 'street') return pd.tiles;
     return [pd.a];
   }
   // o que a construção pendente custaria e se ela é possível (sem mexer na cidade)
@@ -8711,7 +8788,7 @@ const Snd = (function () {
     }
     let ok = count > 0 && cost <= c.money;
     if (count > 0 && cost > c.money) reason = 'Dinheiro insuficiente.';
-    if (!count && !reason) reason = 'Nada para fazer aqui.';
+    if (!count && !reason) reason = pd.mode === 'street' ? 'Nenhum lote livre ao longo desta rua.' : 'Nada para fazer aqui.';
     return { count, cost, blocked, ok, reason: ok ? null : reason, name };
   }
   function showPending() {
@@ -8723,6 +8800,7 @@ const Snd = (function () {
     const again = '<small>· toque de novo para construir</small>', bad = `<small class="bad">· ${esc(info.reason || '')}</small>`;
     let txt;
     if (pd.mode === 'place') { const gp = info.ok && Sim.COMBO[pd.tool] ? c0.groupPreview(pd.tool, pd.a.x, pd.a.z) : null, nsv = info.ok && DEFS[pd.tool] && DEFS[pd.tool].cov ? newlyServed(pd.tool, pd.a.x, pd.a.z) : 0; txt = `${state.moving ? '📦 Mover ' : ''}${head} · ${fmt(info.cost)}` + (nsv ? `<small class="good">· passa a atender ${plural(nsv, 'casa', 'casas')} sem este serviço</small>` : '') + (gp ? `<small class="good">· amplia: complexo de ${gp.n} (alcance +${Math.round((Sim.comboBonus(gp.n).R - 1) * 100)}%)</small>` : '') + (info.ok ? again : bad); }
+    else if (pd.mode === 'street') txt = `${head} · rua inteira · ${plural(info.count, 'quadra', 'quadras')} · ${fmt(info.cost)}` + (info.ok ? '<small>· toque de novo na rua para zonear</small>' : bad);
     else if (info.chain) txt = `${head}<small>· toque onde ela continua, ou ✕</small>`;
     else if (!pd.b) txt = `${head} · ${fmt(info.cost)}` + (info.ok ? `<small>· ${isLineTool(pd.tool) ? 'toque onde termina' : 'toque no canto oposto'}</small>` : bad);
     else txt = `${head} · ${plural(info.count, 'quadra', 'quadras')} · ${fmt(info.cost)}${info.blocked ? ` <span class="warn">(${info.blocked} bloq.)</span>` : ''}` + (info.ok ? again : bad);
@@ -8775,6 +8853,28 @@ const Snd = (function () {
     }
     sfx('click'); showPending();
   }
+  // zonear a rua inteira: com uma ferramenta de zona, tocar numa rua marca os lotes livres dos dois lados dela
+  function streetLotsFor(tool, x, z) {
+    const c = state.city, zv = Sim.Z[ZONE_OF[tool]], dn = DENS_OF[tool], r = c.streetLots(x, z, ZONE_OF[tool]);
+    return { run: r.run, lots: r.lots.filter(t => { const i = c.idx(t.x, t.z); return !(c.zone[i] === zv && c.dens[i] === dn); }) };
+  }
+  function streetTap(x, z) {
+    const c = state.city, tool = state.tool, pd = state.pending;
+    if (!c.inb(x, z)) return false;
+    const i = c.idx(x, z), isSt = c.road[i] === 1 || c.road[i] === 2;
+    if (pd && pd.tool === tool && pd.mode === 'street') {
+      if (pd.runKeys.has(i)) { confirmPending(); return true; }                  // segundo toque na mesma rua: zoneia
+      if (!isSt) { state.pending = { mode: 'rect', tool, a: pd.a, b: { x, z } }; sfx('click'); showPending(); return true; } // virou área de dois cantos
+    } else if (pd && pd.tool === tool && pd.mode === 'rect') return false;        // já está marcando uma área: o toque é o outro canto
+    if (!isSt) return false;
+    const s = streetLotsFor(tool, x, z);
+    if (!confirmMode()) {
+      if (!s.lots.length) { toast('Nenhum lote livre ao longo desta rua.', 'warn', 2500); sfx('error'); return true; }
+      applyTiles(tool, s.lots); return true;
+    }
+    state.pending = { mode: 'street', tool, a: { x, z }, tiles: s.lots, runKeys: new Set(s.run.map(t => c.idx(t.x, t.z))) };
+    sfx('click'); showPending(); return true;
+  }
   function tapTile(x, z, ptype) { if (state.tool === 'hand' || !state.tool) return tapTile0(x, z, ptype); return withUndo(toolName(state.tool), () => tapTile0(x, z, ptype)); }
   function tapTile0(x, z, ptype) {
     const c = state.city, tool = state.tool;
@@ -8807,6 +8907,7 @@ const Snd = (function () {
       enterExplore(tool, x, z); return;
     }
     if (tool === 'land') { landDialog(c.parcelOf(x, z)); return; }
+    if (ZONE_OF[tool] && streetTap(x, z)) return;
     if (!isBuildTool(tool)) return;
     if (confirmMode()) { pendTap(x, z); return; }
     if (isPlaceTool(tool)) placeNow(tool, x, z); else applyTiles(tool, [{ x, z }]);
@@ -8935,7 +9036,7 @@ const Snd = (function () {
     }
     if (pd) {
       // com um ponto marcado, a linha/área até o mouse aparece ao vivo
-      if (pd.mode !== 'place' && !pd.b) R3.setTiles(pendingTiles({ tool: pd.tool, mode: pd.mode, a: pd.a, b: tile, dirIn: pd.dirIn, shape: pd.shape }), (TILE_COL[pd.tool] || [1, 1, 1]).map(v => v * 0.75));
+      if (pd.mode !== 'place' && pd.mode !== 'street' && !pd.b) R3.setTiles(pendingTiles({ tool: pd.tool, mode: pd.mode, a: pd.a, b: tile, dirIn: pd.dirIn, shape: pd.shape }), (TILE_COL[pd.tool] || [1, 1, 1]).map(v => v * 0.75));
       return;
     }
     const d = DEFS[tool];
@@ -9049,6 +9150,7 @@ const Snd = (function () {
   /* ---------- HUD ---------- */
   function setSpeed(v) {
     state.speed = v;
+    if (v > 0 && state.halted) { hideHalt(); state.lastHaltAt = performance.now(); }
     document.querySelectorAll('#speed button').forEach(b => b.classList.toggle('on', Number(b.dataset.speed) === v));
     if (v === 0) scheduleCloudSave(true);
   }
@@ -9572,6 +9674,7 @@ const Snd = (function () {
       <label class="switch"><input type="checkbox" id="opt-confirm" ${st.confirmBuild !== false ? 'checked' : ''}><span>Confirmar antes de construir (dois toques)</span></label>
       <label class="field">Avisos na tela<select id="opt-notify"><option value="important" ${(st.notify || 'important') === 'important' ? 'selected' : ''}>Só os importantes (conquistas, pedidos e incêndios)</option><option value="all" ${st.notify === 'all' ? 'selected' : ''}>Todos</option><option value="fires" ${st.notify === 'fires' ? 'selected' : ''}>Só incêndios</option></select></label>
       <p class="sub small">Tudo o que acontece fica guardado no 📰 Notícias, com um contador do que você ainda não viu.</p>
+      <label class="switch"><input type="checkbox" id="opt-autopause" ${st.autoPause !== false ? 'checked' : ''}><span>Pausar sozinho em emergências (incêndio sem bombeiros, enchente, incêndio grande)</span></label>
       <label class="switch"><input type="checkbox" id="opt-dis" ${c.flags.disasters ? 'checked' : ''}><span>Desastres (enchentes e incêndios grandes, de vez em quando)</span></label>
       ${c.flags.disasters ? '<div class="actions"><button class="btn small ghost" id="m-flood">🌊 Provocar enchente</button><button class="btn small ghost" id="m-bigfire">🔥 Provocar incêndio</button></div>' : ''}
       <label class="switch"><input type="checkbox" id="opt-sfx" ${st.sfx ? 'checked' : ''}><span>Efeitos sonoros</span></label>
@@ -9598,6 +9701,7 @@ const Snd = (function () {
         body.querySelector('#m-notes').addEventListener('click', e => { e.preventDefault(); showNotes(); });
         body.querySelector('#opt-confirm').addEventListener('change', e => { st.confirmBuild = e.target.checked; saveSettings(); clearPending(); if (state.tool !== 'hand') showHint(toolHint(state.tool), false); });
         body.querySelector('#opt-notify').addEventListener('change', e => { st.notify = e.target.value; saveSettings(); });
+        body.querySelector('#opt-autopause').addEventListener('change', e => { st.autoPause = e.target.checked; saveSettings(); });
         body.querySelector('#opt-sfx').addEventListener('change', e => { st.sfx = e.target.checked; Snd.setEnabled('sfx', st.sfx); saveSettings(); });
         body.querySelector('#opt-music').addEventListener('change', e => { st.music = e.target.checked; Snd.setEnabled('music', st.music); saveSettings(); });
         body.querySelector('#opt-shadows').addEventListener('change', e => { st.shadows = e.target.checked; R3.setShadows(st.shadows); saveSettings(); });
