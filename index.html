@@ -302,6 +302,23 @@ body.intro-on #hud, body.intro-on #toolbar, body.intro-on #hint, body.intro-on #
 #undo-btn { position: fixed; right: 12px; bottom: 150px; z-index: 31; background: rgba(20,24,34,.9); color: #fff; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: 8px 14px; font-family: inherit; font-weight: 600; font-size: 13px; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,.3); }
 #undo-btn[hidden] { display: none; }
 
+#todo-badge { position: absolute; top: -5px; right: -5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #e8833a; color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+#btn-todo { position: relative; }
+#btn-todo:not(.alert) { opacity: .7; }
+
+#ctxmenu { position: fixed; z-index: 60; background: rgba(20,24,34,.95); color: #fff; border-radius: 14px; padding: 8px; display: flex; flex-direction: column; gap: 4px; min-width: 170px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+#ctxmenu b { font-size: 12px; opacity: .75; padding: 2px 6px 4px; }
+#ctxmenu button { background: rgba(255,255,255,.08); color: #fff; border: 0; border-radius: 10px; padding: 9px 12px; text-align: left; font: inherit; font-size: 14px; cursor: pointer; }
+#ctxmenu button:hover { background: rgba(255,255,255,.18); }
+#minimap { position: fixed; left: 12px; top: 104px; z-index: 20; background: rgba(20,24,34,.85); border-radius: 10px; padding: 4px; box-shadow: 0 4px 12px rgba(0,0,0,.3); }
+#minimap canvas { display: block; width: 112px; height: 112px; image-rendering: pixelated; border-radius: 6px; cursor: pointer; }
+#minimap button { position: absolute; right: -22px; top: 4px; width: 20px; height: 20px; border: 0; border-radius: 6px; background: rgba(20,24,34,.85); color: #fff; font-size: 11px; cursor: pointer; padding: 0; }
+#minimap.off { padding: 0; background: none; box-shadow: none; }
+#minimap.off canvas { display: none; }
+#minimap.off button { position: static; width: 26px; height: 26px; }
+#minimap[hidden] { display: none; }
+@media (max-width: 600px) { #minimap canvas { width: 84px; height: 84px; } #minimap { top: 100px; } }
+
 </style>
 
 <canvas id="gl" aria-label="Mapa da cidade em 3D"></canvas>
@@ -320,6 +337,7 @@ body.intro-on #hud, body.intro-on #toolbar, body.intro-on #hint, body.intro-on #
       <button type="button" data-speed="0" title="Pausar">⏸</button><button type="button" data-speed="1" class="on" title="Normal">▶</button><button type="button" data-speed="2" title="Rápido">▶▶</button><button type="button" data-speed="4" title="Muito rápido">▶▶▶</button>
     </div>
     <button class="chip news" id="btn-news" type="button" aria-label="Notícias da cidade" title="Notícias">📰<span id="news-badge" hidden>0</span></button>
+    <button class="chip news" id="btn-todo" type="button" aria-label="O que resolver agora" title="O que resolver agora">⚠️<span id="todo-badge" hidden>0</span></button>
     <button class="chip warn-chip" id="hud-warn" type="button" hidden></button>
     <button class="chip mission" id="mission-chip" type="button" hidden>🎯</button>
     <div class="rci" id="rci" title="Demanda: residencial, comercial, escritórios, industrial">
@@ -1156,6 +1174,27 @@ const Sim = (function () {
       if (DEFS[b.kind] && DEFS[b.kind].cov === 'park') this.dirty.trees = true;
     }
 
+    moveFee(b) { const d = DEFS[b.kind]; return d ? Math.max(50, Math.round(d.cost * 0.1)) : 0; }
+    canMoveTo(b, x, z) {
+      if (!DEFS[b.kind] || ZSTAT[b.kind] || b.hand) return { ok: false, reason: 'Só prédios de serviço podem ser movidos.' };
+      const fp = []; for (let dz = 0; dz < FD(b); dz++) for (let dx = 0; dx < FW(b); dx++) { const i = this.idx(b.x + dx, b.z + dz); fp.push(i); this.bld[i] = -1; }
+      const k = this.buildings.indexOf(b); if (k >= 0) this.buildings.splice(k, 1);
+      const m = this.money; this.money = 1e15; let r; try { r = this.canPlace(b.kind, x, z); } finally { this.money = m; if (k >= 0) this.buildings.splice(k, 0, b); for (const i of fp) this.bld[i] = b.id; }
+      if (r.ok && this.money < this.moveFee(b)) return { ok: false, reason: 'Dinheiro insuficiente.' };
+      return r;
+    }
+    moveBuilding(id, x, z, rot) {
+      const b = this.bmap.get(id); if (!b) return { ok: false, reason: 'Prédio não encontrado.' };
+      if (b.x === x && b.z === z) { if (rot !== undefined) { b.rot = rot; this.markChunk(x, z); this.dirty.buildings = true; } return { ok: true, fee: 0 }; }
+      const chk = this.canMoveTo(b, x, z); if (!chk.ok) return chk;
+      const fee = this.moveFee(b), ox = b.x, oz = b.z;
+      this.removeBuilding(b);
+      b.x = x; b.z = z; if (rot !== undefined) b.rot = rot; b.h = this.height[this.idx(x, z)];
+      this.addBuilding(b); this.money -= fee;
+      for (const l of this.lines || []) for (const q of l.stops) if (q.x === ox && q.z === oz) { q.x = x; q.z = z; }
+      this.markChunk(x, z); this.dirty.buildings = true; this.dirty.coverage = true; this.recomputeCoverage();
+      return { ok: true, fee };
+    }
     removeBuilding(b) {
       this._grpDirty = true;
       for (let dz = 0; dz < FD(b); dz++) for (let dx = 0; dx < FW(b); dx++) this.bld[this.idx(b.x + dx, b.z + dz)] = -1;
@@ -7921,8 +7960,8 @@ const R3 = (function () {
     const covName = d.cov || (d.power ? 'power' : d.water ? 'water' : null); if (!covName) return;
     const col = COV_COL[covName] || [1, 1, 1];
     const gb = new GeoBuilder(); const c = cellUV('plain');
-    const bAt = city.inb(spec.x, spec.z) ? city.bmap.get(city.bld[city.idx(spec.x, spec.z)]) : null;
-    const grp = bAt && bAt.kind === spec.kind ? city.groupOf(bAt) : !bAt ? city.groupPreview(spec.kind, spec.x, spec.z) : null;
+    const inside = city.inb(spec.x, spec.z), bAt = inside ? city.bmap.get(city.bld[city.idx(spec.x, spec.z)]) : null;
+    const grp = !inside ? null : bAt && bAt.kind === spec.kind ? city.groupOf(bAt) : !bAt ? city.groupPreview(spec.kind, spec.x, spec.z) : null;
     // área de cada prédio do mesmo serviço: o escolhido forte, os outros mais apagados (dá para ver buracos e sobreposição)
     const sel = new Float32Array(N), oth = new Float32Array(N), gbo = new GeoBuilder();
     const paint = (kind, x0, z0, g, arr) => {
@@ -7934,7 +7973,7 @@ const R3 = (function () {
         if (Math.abs(kk) > Math.abs(arr[i2])) arr[i2] = kk;
       }
     };
-    paint(spec.kind, spec.x, spec.z, grp, sel);
+    if (inside) paint(spec.kind, spec.x, spec.z, grp, sel);
     if (spec.all !== false) { const done = new Set(); for (const b of city.buildings) { const dd = DEFS[b.kind]; if (!dd || !dd.radius || b.cons > 0 || b === bAt) continue; const cn = dd.cov || (dd.power ? 'power' : dd.water ? 'water' : null); if (cn !== covName) continue; const g = city.groupOf(b); if (g) { if ((grp && g.sig === grp.sig) || done.has(g.sig)) continue; done.add(g.sig); } paint(b.kind, b.x, b.z, g, oth); } }
     for (let i = 0; i < N; i++) {
       const vs = sel[i], vo = oth[i]; if (!vs && !vo) continue;
@@ -8250,7 +8289,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":71,"date":"2026-11-28","notes":["🚜 Demolir ficou fácil: botão próprio na barra de baixo, e um toque num prédio já derruba (casa, loja ou indústria sai junto com a zona, para não nascer outra no lugar). Errou? ↶ Desfazer. No painel do prédio: “Demolir e tirar a zona” ou “Só o prédio”.","Tocar em prédio ficou mais certeiro: vale tocar em qualquer parte do prédio na tela (telhado, fachada), não só no chão embaixo dele. Tocar no balão laranja abre o pedido.","Avisos: toque em qualquer parte do aviso para ir direto ao lugar (aproxima, abre o prédio e volta para a velocidade normal). Avisos com lugar ficam 10 segundos na tela.","Pedidos dos bairros: prazo de 2 anos (era 1), aparecem com menos frequência e só quando falta mesmo (conta a área de cobertura dos serviços, não só a distância). O painel da casa mostra o pedido com o botão Resolver agora.","🚆 Trem! Em Ruas → 🛤️ Trilho ($30 a quadra), desenhe a ferrovia como uma rua; ela pode cruzar ruas (passagem de nível). Em Serviços → 🚉 Estação de trem (libera com 1.500 moradores), encoste a estação no trilho. Depois, em 🚆 Linha de trem ($4000), toque nas estações na ordem e de novo na primeira."]};
+  const APP_VERSION = {"v":72,"date":"2026-11-28","notes":["⚠️ Novo botão “O que resolver agora” (ao lado do 📰): lista os problemas da cidade do mais urgente para o menos, cada um com 📍 Ir (leva até o lugar) e 🛠️ Resolver (abre a ferramenta certa). O número no botão mostra quantos estão pedindo atenção.","Área antes de construir: ao escolher hospital, escola, polícia etc., a área de todos os que já existem aparece no mapa; ao marcar o lugar, aparece a área do novo e quantas casas sem o serviço ele passa a atender.","📦 Mover prédio de serviço: no painel do prédio (ou segurando o dedo nele), Mover leva para outro lugar por 10% do preço, sem demolir.","Segure o dedo num prédio para abrir um menu rápido: Abrir, Área atendida, Mover, Girar e Demolir.","🗺️ Mini-mapa no canto: toque nele para ir a qualquer parte da cidade; ▾ esconde.","🚜 Demolir ficou fácil: botão próprio na barra de baixo, e um toque num prédio já derruba (casa, loja ou indústria sai junto com a zona, para não nascer outra no lugar). Errou? ↶ Desfazer. No painel do prédio: “Demolir e tirar a zona” ou “Só o prédio”."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -8465,16 +8504,52 @@ const Snd = (function () {
     hint.textContent = text; hint.hidden = false;
     hintTimer = setTimeout(() => { hint.hidden = true; }, autoHide ? 3000 : 4500);
   }
+  function hideCtx() { const el = document.getElementById('ctxmenu'); if (el) el.remove(); }
+  function showCtx(x, z, px, py) {
+    hideCtx(); const c = state.city, id = c.bld[c.idx(x, z)], b = id >= 0 ? c.bmap.get(id) : null; if (!b) return;
+    const d = DEFS[b.kind], zb = !!Sim.ZSTAT[b.kind], items = [['info', 'ℹ️ Abrir']];
+    if (d && d.radius) items.push(['cov', '📡 Área atendida']);
+    if (!zb && d && !b.hand) items.push(['move', `📦 Mover (${fmt(c.moveFee(b))})`]);
+    if (!zb && b.kind !== 'port' && b.kind !== 'cruise') items.push(['rot', '🔄 Girar']);
+    items.push(['dem', zb ? '🚜 Demolir (e a zona)' : '🚜 Demolir']);
+    const el = document.createElement('div'); el.id = 'ctxmenu'; el.innerHTML = `<b>${esc(d ? d.name : (Sim.LEVEL_NAMES[b.office ? 'O' : b.kind] || [])[b.level - 1] || 'Prédio')}</b>` + items.map(([k, l]) => `<button type="button" data-k="${k}">${l}</button>`).join('');
+    document.body.appendChild(el); const r = el.getBoundingClientRect();
+    el.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, px - r.width / 2)) + 'px'; el.style.top = Math.max(8, Math.min(innerHeight - r.height - 8, py - r.height - 14)) + 'px';
+    if (navigator.vibrate) try { navigator.vibrate(15); } catch (e) {}
+    sfx('open');
+    el.addEventListener('click', ev => { const k = ev.target && ev.target.dataset && ev.target.dataset.k; if (!k) return; hideCtx();
+      if (k === 'info') openPanel('info', { x, z });
+      else if (k === 'cov') { openPanel('info', { x, z }); }
+      else if (k === 'move') startMove(b);
+      else if (k === 'rot') { b.rot = ((b.rot || 0) + 1) % 4; const sz = b.size || 1; c.markChunk(b.x, b.z); c.markChunk(b.x + (b.w || sz) - 1, b.z + (b.d || sz) - 1); c.dirty.buildings = true; state.dbDirty = true; sfx('click'); }
+      else if (k === 'dem') { const r2 = withUndo('Demolir', () => c.bulldoze(x, z)); if (!r2.ok && r2.reason) toast(r2.reason, 'warn'); else { sfx('demolish'); state.dbDirty = true; } }
+    });
+    setTimeout(() => { const off = ev => { if (!el.contains(ev.target)) { hideCtx(); document.removeEventListener('pointerdown', off, true); } }; document.addEventListener('pointerdown', off, true); }, 0);
+  }
+  function startMove(b) {
+    const d = DEFS[b.kind]; if (!d) return;
+    closePanel(); selectCat(d.cat || 'services'); setTool(b.kind); state.moving = { id: b.id, kind: b.kind }; state.rot = b.rot || 0;
+    toast(`📦 Toque no novo lugar para ${d.name.toLowerCase()} e confirme (${fmt(state.city.moveFee(b))}). A área atendida aparece antes. ✕ cancela.`, 'info', 5000);
+  }
+  function idleCover() { const d = DEFS[state.tool]; if (d && d.radius && !state.explore) R3.setCoverage({ kind: state.tool, x: -999, z: -999 }); else R3.setCoverage(null); }
+  // casas que hoje estão sem este serviço e passariam a ter, se o prédio ficar aqui
+  function newlyServed(kind, x, z) {
+    const c = state.city, d = DEFS[kind]; if (!d || !d.radius || !d.cov || !c.cov[d.cov]) return 0;
+    const cx = x + d.size / 2, cz = z + d.size / 2, R = d.radius * (0.7 + 0.3 * (c.budgetOf ? c.budgetOf(kind) : 1)); let n = 0;
+    for (const b of c.buildings) { if (b.kind !== 'R' || b.cons > 0) continue; const bx = b.x + 0.5, bz = b.z + 0.5; if (Math.hypot(bx - cx, bz - cz) > R * 0.85) continue; if (c.cov[d.cov][c.idx(b.x, b.z)] < 0.15) n++; }
+    return n;
+  }
   function setTool(id) {
     const d = DEFS[id] || HAND[id];
     if (d && d.unlock && !state.city.isUnlocked(id)) { toast(`${d.name} libera com ${d.unlock} habitantes.`, 'info'); sfx('error'); return; }
     if (id === 'photo') { takePhoto(); return; }
     if (state.pending) clearPending();
     const sameTool = state.tool === id;
+    if (state.moving && state.moving.kind !== id) state.moving = null;
     state.tool = id;
     document.querySelectorAll('#subbar .tool').forEach(b => b.classList.toggle('on', b.dataset.tool === id));
     R3.setCursor(null); R3.setRect(null); R3.setGhost(null); R3.setTiles(null);
-    if (!state.coverFromPanel) R3.setCoverage(null);
+    if (!state.coverFromPanel) idleCover();
     if (id !== 'hand' && state.panel === 'info') closePanel();
     if (!sameTool) showHint(toolHint(id), id === 'hand');
     if (id === 'busline' || id === 'metroline' || id === 'tramline' || id === 'trainline') { if (!sameTool) state.lineEdit = null; state.lineDraft = []; R3.showLines(true, [], id === 'metroline' ? 'metro' : id === 'trainline' ? 'train' : 'bus'); } else if (state.lineDraft) { state.lineDraft = null; state.lineEdit = null; if (state.panel !== 'lines') R3.showLines(false); }
@@ -8523,6 +8598,12 @@ const Snd = (function () {
   }
   function placeNow(tool, x, z) { return withUndo(toolName(tool), () => placeNow0(tool, x, z)); }
   function placeNow0(tool, x, z) {
+    if (state.moving && state.moving.kind === tool) {
+      const mv = state.moving, r = state.city.moveBuilding(mv.id, x, z, state.rot || undefined);
+      if (!r.ok) { if (r.reason) { toast(r.reason, 'warn', 2500); sfx('error'); } return false; }
+      state.moving = null; state.rot = 0; sfx('place'); state.dbDirty = true; toast(`📦 ${toolName(tool)} mudou de lugar (${fmt(r.fee)}).`, 'info', 3000);
+      setTimeout(() => { selectCat('hand'); goTo(x, z); }, 50); return true;
+    }
     const r = state.city.place(tool, x, z, state.rot);
     if (!r.ok) { if (r.reason) { toast(r.reason, 'warn', 2500); sfx('error'); } return false; }
     if (state.rot) { state.rot = 0; const lb = document.querySelector('#subbar .tool.rot .cost'); if (lb) lb.textContent = '0°'; }   // o giro vale para uma construção; depois dá para girar pelo painel dela
@@ -8579,7 +8660,8 @@ const Snd = (function () {
   function pendingInfo(pd) {
     const c = state.city, tool = pd.tool, name = toolName(tool);
     if (pd.mode === 'place') {
-      const chk = c.canPlace(tool, pd.a.x, pd.a.z); const cost = toolCost(tool);
+      const mv = state.moving && state.moving.kind === tool ? c.bmap.get(state.moving.id) : null;
+      const chk = mv ? c.canMoveTo(mv, pd.a.x, pd.a.z) : c.canPlace(tool, pd.a.x, pd.a.z); const cost = mv ? c.moveFee(mv) : toolCost(tool);
       return { count: 1, cost, ok: chk.ok, reason: chk.ok ? null : (chk.reason || 'Não dá para construir aqui.'), name };
     }
     if (pd.chain && !pd.b) return { count: 0, cost: 0, ok: false, reason: null, name, chain: true };
@@ -8640,7 +8722,7 @@ const Snd = (function () {
     const head = `${ic} <b>${esc(info.name)}</b>`;
     const again = '<small>· toque de novo para construir</small>', bad = `<small class="bad">· ${esc(info.reason || '')}</small>`;
     let txt;
-    if (pd.mode === 'place') { const gp = info.ok && Sim.COMBO[pd.tool] ? c0.groupPreview(pd.tool, pd.a.x, pd.a.z) : null; txt = `${head} · ${fmt(info.cost)}` + (gp ? `<small class="good">· amplia: complexo de ${gp.n} (alcance +${Math.round((Sim.comboBonus(gp.n).R - 1) * 100)}%)</small>` : '') + (info.ok ? again : bad); }
+    if (pd.mode === 'place') { const gp = info.ok && Sim.COMBO[pd.tool] ? c0.groupPreview(pd.tool, pd.a.x, pd.a.z) : null, nsv = info.ok && DEFS[pd.tool] && DEFS[pd.tool].cov ? newlyServed(pd.tool, pd.a.x, pd.a.z) : 0; txt = `${state.moving ? '📦 Mover ' : ''}${head} · ${fmt(info.cost)}` + (nsv ? `<small class="good">· passa a atender ${plural(nsv, 'casa', 'casas')} sem este serviço</small>` : '') + (gp ? `<small class="good">· amplia: complexo de ${gp.n} (alcance +${Math.round((Sim.comboBonus(gp.n).R - 1) * 100)}%)</small>` : '') + (info.ok ? again : bad); }
     else if (info.chain) txt = `${head}<small>· toque onde ela continua, ou ✕</small>`;
     else if (!pd.b) txt = `${head} · ${fmt(info.cost)}` + (info.ok ? `<small>· ${isLineTool(pd.tool) ? 'toque onde termina' : 'toque no canto oposto'}</small>` : bad);
     else txt = `${head} · ${plural(info.count, 'quadra', 'quadras')} · ${fmt(info.cost)}${info.blocked ? ` <span class="warn">(${info.blocked} bloq.)</span>` : ''}` + (info.ok ? again : bad);
@@ -8655,7 +8737,7 @@ const Snd = (function () {
       const d = DEFS[pd.tool];
       R3.setCursor({ x: pd.a.x, z: pd.a.z, size: d ? d.size : 1, color: info.ok ? 0x5fd38a : 0xff6b6b, visible: true });
     } else {
-      R3.setGhost(null); if (!state.coverFromPanel) R3.setCoverage(null);
+      R3.setGhost(null); if (!state.coverFromPanel) idleCover();
       R3.setTiles(pendingTiles(pd), info.ok ? (TILE_COL[pd.tool] || [1, 1, 1]) : [1, 0.35, 0.35]);
       R3.setCursor({ x: pd.a.x, z: pd.a.z, size: 1, color: CURSOR_COL[pd.tool] || 0xffffff, visible: true });
     }
@@ -8664,7 +8746,7 @@ const Snd = (function () {
     const had = !!state.pending; state.pending = null;
     $('#confirm').hidden = true;
     R3.setGhost(null); R3.setTiles(null); R3.setCursor(null);
-    if (!state.coverFromPanel) R3.setCoverage(null);
+    if (!state.coverFromPanel) idleCover();
   }
   function confirmPending() {
     const pd = state.pending; if (!pd) return;
@@ -8773,6 +8855,7 @@ const Snd = (function () {
     else mode = 'pan';
     const tile = R3.pickTile(p.x, p.y);
     state.drag = { mode, x: p.x, y: p.y, sx: p.x, sy: p.y, t: performance.now(), moved: false, tile, lastTile: tile, warned: false, did: false };
+    if (mode === 'pan' && (state.tool === 'hand' || !state.tool)) { const dd = state.drag; dd.lp = setTimeout(() => { if (state.drag !== dd || dd.moved || state.pointers.size !== 1) return; const bt = R3.pickBuilding(dd.sx, dd.sy); if (!bt) return; dd.long = true; showCtx(bt.x, bt.z, dd.sx, dd.sy); }, 520); }
     if (mode === 'road' && tile && tile.inside) paintLine(tool, tile.x, tile.z, tile.x, tile.z, state.drag);
     if (e.pointerType === 'mouse') updateCursor(tile);
   }
@@ -8819,7 +8902,8 @@ const Snd = (function () {
     state.pointers.delete(e.pointerId);
     if (state.gesture) { if (state.pointers.size < 2) { state.gesture = null; state.drag = null; } return; }
     const d = state.drag; if (!d || !rec) return;
-    state.drag = null;
+    state.drag = null; if (d.lp) clearTimeout(d.lp);
+    if (d.long) return;
     const p = pointerPos(e);
     const quick = performance.now() - d.t < 700;
     if (!d.moved && quick) {
@@ -8838,7 +8922,7 @@ const Snd = (function () {
     const tool = state.tool, pd = state.pending;
     if (!tile || !tile.inside || tool === 'hand' || tool === 'photo') {
       state.hoverTile = null;
-      if (!pd) { R3.setCursor(null); R3.setGhost(null); if (!state.coverFromPanel) R3.setCoverage(null); }
+      if (!pd) { R3.setCursor(null); R3.setGhost(null); if (!state.coverFromPanel) idleCover(); }
       return;
     }
     state.hoverTile = tile;
@@ -8872,7 +8956,7 @@ const Snd = (function () {
   cv.addEventListener('lostpointercapture', e => { if (state.pointers.has(e.pointerId)) onUp(e); });
   cv.addEventListener('wheel', e => { e.preventDefault(); if (!state.explore) R3.zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
   cv.addEventListener('contextmenu', e => e.preventDefault());
-  cv.addEventListener('pointerleave', () => { if (!state.drag && !state.pending) { R3.setCursor(null); R3.setGhost(null); if (!state.coverFromPanel) R3.setCoverage(null); } });
+  cv.addEventListener('pointerleave', () => { if (!state.drag && !state.pending) { R3.setCursor(null); R3.setGhost(null); if (!state.coverFromPanel) idleCover(); } });
   document.addEventListener('gesturestart', e => e.preventDefault());
   document.addEventListener('pointerdown', () => { try { Snd.resume(); } catch (_) { } }, { capture: true });
   $('#confirm-cancel').addEventListener('click', () => { clearPending(); sfx('click'); });
@@ -8981,7 +9065,46 @@ const Snd = (function () {
       $('#toasts').style.top = (hb + 6 + (exploring ? et.offsetHeight + 6 : 0)) + 'px';
     }
   }
+  // mini-mapa no canto: toque para ir até o lugar
+  let mmT = 0, mmOn = true;
+  try { mmOn = localStorage.getItem('cn-minimap') !== '0'; } catch (e) {}
+  function drawMinimap(force) {
+    const now = performance.now(); if (!force && now - mmT < 2000) return; mmT = now;
+    let wrap = document.getElementById('minimap');
+    if (!wrap) {
+      wrap = document.createElement('div'); wrap.id = 'minimap'; wrap.innerHTML = '<canvas width="96" height="96"></canvas><button type="button" aria-label="Esconder mapa">▾</button>'; document.body.appendChild(wrap);
+      const cvm = wrap.querySelector('canvas');
+      cvm.addEventListener('click', e => { const r = cvm.getBoundingClientRect(); const x = Math.floor((e.clientX - r.left) / r.width * W), z = Math.floor((e.clientY - r.top) / r.height * H); if (state.explore) exitExplore(); R3.centerOn(x, z); sfx('click'); drawMinimap(true); });
+      wrap.querySelector('button').addEventListener('click', () => { mmOn = !mmOn; try { localStorage.setItem('cn-minimap', mmOn ? '1' : '0'); } catch (e) {} drawMinimap(true); });
+    }
+    wrap.classList.toggle('off', !mmOn); wrap.hidden = !!state.introOn || !!state.explore;
+    if (!mmOn || wrap.hidden) return;
+    const c = state.city, cvm = wrap.querySelector('canvas'); if (cvm.width !== W) { cvm.width = W; cvm.height = H; }
+    const g = cvm.getContext('2d'), img = g.createImageData(W, H), px = img.data;
+    const ZC = { 1: [120, 200, 120], 2: [110, 150, 230], 3: [225, 190, 90], 4: [180, 130, 230] };
+    for (let i = 0; i < W * H; i++) {
+      let col; const t = c.terrain[i];
+      if (!c.isOwned(i % W, (i / W) | 0)) col = t === T.WATER ? [70, 110, 150] : [120, 140, 110];
+      else if (c.road[i]) col = c.road[i] === 3 ? [70, 70, 75] : [95, 95, 100];
+      else if (c.rail && c.rail[i]) col = [130, 95, 70];
+      else if (c.bld[i] >= 0) { const b = c.bmap.get(c.bld[i]); col = b && Sim.ZSTAT[b.kind] ? (ZC[b.office ? 4 : b.kind === 'R' ? 1 : b.kind === 'C' ? 2 : 3]) : [240, 240, 240]; if (b && b.burning) col = [240, 70, 40]; }
+      else if (c.zone[i]) col = (ZC[c.zone[i]] || [200, 200, 200]).map(v => Math.round(v * 0.55 + 70));
+      else col = t === T.WATER ? [60, 130, 200] : t === T.FOREST ? [60, 120, 60] : t === 2 ? [220, 205, 150] : [110, 170, 90];
+      px[i * 4] = col[0]; px[i * 4 + 1] = col[1]; px[i * 4 + 2] = col[2]; px[i * 4 + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    const cm = R3.getCam(), cx = cm.tx + W / 2 - 0.5, cz = cm.tz + H / 2 - 0.5, half = Math.max(3, cm.dist * 0.55);
+    g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(cx - half, cz - half, half * 2, half * 2);
+  }
+  let todoT = 0;
+  function updateTodoBadge() {
+    const now = performance.now(); if (now - todoT < 1500) return; todoT = now;
+    const c = state.city, s = c.stats; let n = (s.block ? 1 : 0) + (c.buildings.some(b => b.burning) ? 1 : 0) + ((c.deadWait || 0) > 0 ? 1 : 0) + ((s.balance || 0) < 0 ? 1 : 0) + (c.requests ? c.requests.length : 0) + (c.flood && c.flood.some(v => v) ? 1 : 0);
+    const el = $('#todo-badge'); if (el) { el.hidden = !n; el.textContent = n; }
+    const bt = $('#btn-todo'); if (bt) bt.classList.toggle('alert', n > 0);
+  }
   function updateHUD() {
+    updateTodoBadge(); drawMinimap();
     const c = state.city, s = c.stats;
     $('#money').textContent = fmt(c.money);
     const bal = $('#balance'); bal.textContent = (s.balance >= 0 ? '+' : '') + fmt(s.balance).replace('$ ', '') + '/mês';
@@ -9045,7 +9168,7 @@ const Snd = (function () {
   }
   function renderPanel() {
     const body = $('#panel-body'), title = $('#panel-title');
-    const map = { lines: renderLines, hood: renderHood, cit: renderCit, info: renderInfo, budget: renderBudget, maps: renderMaps, style: renderStyle, menu: renderMenu, missions: renderMissions, news: renderNews };
+    const map = { todo: renderTodo, lines: renderLines, hood: renderHood, cit: renderCit, info: renderInfo, budget: renderBudget, maps: renderMaps, style: renderStyle, menu: renderMenu, missions: renderMissions, news: renderNews };
     const fn = map[state.panel]; if (!fn) return;
     const r = fn(state.panelArg);
     title.textContent = r.title; body.innerHTML = r.html;
@@ -9121,6 +9244,8 @@ const Snd = (function () {
     let title = 'Quarteirão';
     const after = body => {
       const dem = body.querySelector('[data-demolish]');
+      const mvb = body.querySelector('[data-move]');
+      if (mvb) mvb.addEventListener('click', () => { const id = c.bld[c.idx(x, z)], bb = id >= 0 ? c.bmap.get(id) : null; if (bb) startMove(bb); });
       const demK = body.querySelector('[data-demolish-keep]');
       if (demK) demK.addEventListener('click', () => { const r = withUndo('Demolir', () => c.bulldoze(x, z, true)); if (!r.ok && r.reason) toast(r.reason, 'warn'); else { sfx('demolish'); state.dbDirty = true; renderPanel(); } });
       body.querySelectorAll('[data-solve]').forEach(el => el.addEventListener('click', () => { closePanel(); if (el.dataset.cat) selectCat(el.dataset.cat); if (el.dataset.solve) setTool(el.dataset.solve); toast('Agora toque perto desta casa para construir.', 'info', 3500); }));
@@ -9194,7 +9319,7 @@ const Snd = (function () {
         for (const q of rqs) parts.unshift(`<div class="mission current"><div class="mh"><b>📣 Pedido de ${esc(q.hood)}</b></div><p>Os moradores daqui ${esc(q.txt)}. Faltam ${q.left} ${q.left === 1 ? 'mês' : 'meses'} · prêmio ${fmt(q.prize)}.</p><div class="actions"><button class="btn small" data-solve="${esc(q.tool || '')}" data-cat="${esc(q.cat || '')}">🛠️ Resolver agora</button></div></div>`); }
       common();
       const zb = !!Sim.ZSTAT[b.kind];
-      parts.push('<div class="actions"><button class="btn ghost" data-center>Centralizar</button>' + (b.kind !== 'port' && b.kind !== 'cruise' ? '<button class="btn ghost" data-rotate>🔄 Girar</button>' : '') + '<button class="btn ghost" data-walk>Andar aqui</button>' + (zb ? '<button class="btn ghost" data-demolish-keep title="Derruba o prédio e deixa a zona: logo nasce outro">Só o prédio</button>' : '') + `<button class="btn danger" data-demolish>${zb ? 'Demolir e tirar a zona' : 'Demolir'}</button></div>`);
+      parts.push('<div class="actions"><button class="btn ghost" data-center>Centralizar</button>' + (b.kind !== 'port' && b.kind !== 'cruise' ? '<button class="btn ghost" data-rotate>🔄 Girar</button>' : '') + '<button class="btn ghost" data-walk>Andar aqui</button>' + (!zb && DEFS[b.kind] && !b.hand ? `<button class="btn ghost" data-move>📦 Mover (${fmt(c.moveFee(b))})</button>` : '') + (zb ? '<button class="btn ghost" data-demolish-keep title="Derruba o prédio e deixa a zona: logo nasce outro">Só o prédio</button>' : '') + `<button class="btn danger" data-demolish>${zb ? 'Demolir e tirar a zona' : 'Demolir'}</button></div>`);
     } else if (c.road[i]) {
       const bridge = c.terrain[i] === T.WATER, type = c.road[i];
       const tr = c.traffic[i];
@@ -9315,6 +9440,40 @@ const Snd = (function () {
   }
 
   // conselheiro: os maiores problemas da cidade e o que fazer com cada um
+  // tudo que pede atenção agora, com Ir (leva até o lugar) e Resolver (abre a ferramenta certa)
+  const ISSUE_FIX = [
+    [/energia/i, 'energy', 'wind'], [/água/i, 'energy', 'water'], [/lixo/i, 'services', 'landfill'], [/saúde|hospital|doen/i, 'services', 'hospital'],
+    [/estudo|educa|escola/i, 'services', 'school'], [/polícia|crime|crimin/i, 'services', 'police'], [/bombeiro|incênd/i, 'services', 'fire'],
+    [/ônibus|transporte|metrô/i, 'services', 'bus'], [/parque|lazer|praça/i, 'leisure', 'park'], [/cemit/i, 'services', 'cemetery'],
+    [/emprego|desempreg/i, 'zones', 'zoneI'], [/imposto/i, null, null, 'budget'], [/poluição|barulho/i, null, null, 'maps', 'pollution'], [/trânsito/i, null, null, 'maps', 'jam'],
+  ];
+  function todoItems() {
+    const c = state.city, s = c.stats, out = [];
+    const add = (o) => out.push(o);
+    const blk = s.block; if (blk) add({ pri: 0, ic: blk.ic, t: 'A cidade não cresce: ' + blk.t.toLowerCase(), d: blk.d, cat: blk.cat, tool: blk.tool, ov: blk.ov });
+    const fire = c.buildings.filter(b => b.burning); if (fire.length) add({ pri: 0, ic: '🔥', t: `${plural(fire.length, 'prédio pegando fogo', 'prédios pegando fogo')}`, d: 'Bombeiros perto apagam rápido. Sem bombeiros, o fogo pode destruir o prédio.', x: fire[0].x, z: fire[0].z, cat: 'services', tool: 'fire' });
+    if (c.flood && c.flood.some(v => v)) { const i = c.flood.findIndex(v => v); add({ pri: 1, ic: '🌊', t: 'Bairro alagado', d: 'A água baixa sozinha em 1 ou 2 meses; bombeiros perto ajudam.', x: i % W, z: (i / W) | 0 }); }
+    if ((s.balance || 0) < 0) add({ pri: 1, ic: '💸', t: `Gastando mais do que arrecada (${fmt(s.balance)}/mês)`, d: 'Veja no Orçamento: suba um pouco o imposto, baixe a verba de algum serviço ou cresça a cidade.', panel: 'budget' });
+    if ((c.deadWait || 0) > 0) add({ pri: 1, ic: '🪦', t: `${c.deadWait} falecidos sem sepultura`, d: 'Construa um cemitério (ou outro, se o atual encheu).', cat: 'services', tool: 'cemetery' });
+    for (const q of c.requestList()) add({ pri: 2, ic: '📣', t: `${q.hood} ${q.txt}`, d: `Faltam ${q.left} ${q.left === 1 ? 'mês' : 'meses'} · prêmio ${fmt(q.prize)}.`, x: q.x, z: q.z, cat: q.cat, tool: q.tool });
+    const ab = c.buildings.filter(b => b.abandoned); if (ab.length) add({ pri: 2, ic: '🏚️', t: `${plural(ab.length, 'prédio abandonado', 'prédios abandonados')}`, d: 'Toque no prédio para ver o que falta nele. Ou demolir e tirar a zona.', x: ab[0].x, z: ab[0].z });
+    for (const e of s.issues || []) {
+      const fx = ISSUE_FIX.find(f => f[0].test(e.label)) || [];
+      // o prédio onde esse incômodo pesa mais
+      let wb = null, wv = 0; for (const b of c.buildings) { if (!Sim.ZSTAT[b.kind] || b.cons > 0) continue; const f = c.happinessFactors(b).list.find(q => q.label === e.label); if (f && f.v < wv) { wv = f.v; wb = b; } }
+      add({ pri: 3, ic: e.w >= 8 ? '🔴' : '🟠', t: `${e.label}${e.n ? ` (${plural(e.n, 'prédio', 'prédios')})` : ''}`, d: e.tip || '', x: wb ? wb.x : undefined, z: wb ? wb.z : undefined, cat: fx[1], tool: fx[2], panel: fx[3], ov: fx[4] });
+    }
+    return out.sort((a, b) => a.pri - b.pri);
+  }
+  function renderTodo() {
+    const it = todoItems(); state._todo = it;
+    const html = it.length ? '<p class="sub">Do mais urgente para o menos. <b>Ir</b> leva até o lugar; <b>Resolver</b> abre a ferramenta certa.</p>' + it.map((q, k) => `<div class="mission${q.pri === 0 ? ' current' : ''}"><div class="row"><span>${q.ic} <b>${esc(q.t)}</b></span></div>${q.d ? `<p class="sub">${esc(q.d)}</p>` : ''}<div class="actions">${q.x !== undefined ? `<button class="btn small ghost" data-tgo="${k}">📍 Ir</button>` : ''}${q.tool || q.panel || q.ov ? `<button class="btn small" data-tfix="${k}">🛠️ Resolver</button>` : ''}</div></div>`).join('')
+      : '<div class="advisor-ok"><b>Nada urgente agora. 👍</b><p class="sub">Siga as metas e vá crescendo a cidade.</p></div>';
+    return { title: '⚠️ O que resolver agora', html, after: body => {
+      body.querySelectorAll('[data-tgo]').forEach(el => el.addEventListener('click', () => { const q = state._todo[+el.dataset.tgo]; if (q) { goTo(q.x, q.z); sfx('click'); } }));
+      body.querySelectorAll('[data-tfix]').forEach(el => el.addEventListener('click', () => { const q = state._todo[+el.dataset.tfix]; if (!q) return; if (q.panel) { openPanel(q.panel); return; } closePanel(); if (q.ov) applyOverlay(q.ov); if (q.cat) selectCat(q.cat); if (q.tool) setTool(q.tool); if (q.x !== undefined) R3.centerOn(q.x, q.z); sfx('click'); }));
+    } };
+  }
   function advisorHtml() {
     const s = state.city.stats, iss = s.issues || [];
     const blk = s.block ? `<div class="issue"><div class="row"><span><b>${s.block.ic} A cidade não cresce: ${esc(s.block.t.toLowerCase())}</b></span><b class="bad">agora</b></div><p class="sub">${esc(s.block.d)}</p></div>` : '';
@@ -9707,6 +9866,7 @@ const Snd = (function () {
     initCloud();
     $('#btn-menu').addEventListener('click', () => { togglePanel('menu'); sfx('click'); });
     $('#btn-news').addEventListener('click', () => { togglePanel('news'); sfx('click'); });
+    $('#btn-todo').addEventListener('click', () => { togglePanel('todo'); sfx('click'); });
     $('#hud-warn').addEventListener('click', onWarnClick);
     $('#panel-close').addEventListener('click', closePanel);
     $('#mission-chip').addEventListener('click', () => togglePanel('missions'));
