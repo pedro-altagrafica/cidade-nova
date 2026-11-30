@@ -1003,7 +1003,7 @@ const Sim = (function () {
       return { ok: true };
     }
 
-    bulldoze(x, z) {
+    bulldoze(x, z, keepZone) {
       if (!this.inb(x, z)) return { ok: false };
       const i = this.idx(x, z);
       if (this.bld[i] >= 0) {
@@ -1011,8 +1011,11 @@ const Sim = (function () {
         const cost = DEFS.bulldoze.cost * (FW(b) * FD(b));
         if (this.money < cost) return { ok: false, reason: 'Dinheiro insuficiente.' };
         this.money -= cost;
+        const zoned = !!ZSTAT[b.kind], bx = b.x, bz = b.z, fw = FW(b), fd = FD(b);
         this.removeBuilding(b);
-        return { ok: true, what: 'building' };
+        // prédio de zona: demolir também tira a zona do lote (senão nasce outro prédio no lugar na hora)
+        if (zoned && !keepZone) { for (let dz = 0; dz < fd; dz++) for (let dx = 0; dx < fw; dx++) { const j = this.idx(bx + dx, bz + dz); this.zone[j] = 0; if (this.dens) this.dens[j] = 0; } this.dirty.zones = true; this.markChunk(bx, bz); }
+        return { ok: true, what: 'building', zoneCleared: zoned && !keepZone };
       }
       if (this.rail[i]) {
         if (this.money < DEFS.bulldoze.cost) return { ok: false, reason: 'Dinheiro insuficiente.' };
@@ -1847,6 +1850,13 @@ const Sim = (function () {
       return null;
     }
     // marco: subiu de título? festa, prêmio e o que liberou. Pedidos dos bairros: aparecem, vencem ou são atendidos
+    // um pedido já está atendido? conta prédio pronto perto (pelo centro) ou, para serviços, a área de cobertura na casa
+    reqServed(R, x, z, countBuilding) {
+      const cx = x + 0.5, cz = z + 0.5;
+      for (const b of this.buildings) { if (!R.kinds.includes(b.kind)) continue; if (!countBuilding && b.cons > 0) continue; const S = b.size || 1, bx = b.x + (b.w || S) / 2, bz = b.z + (b.d || S) / 2; if (Math.abs(bx - cx) <= R.r + 1 && Math.abs(bz - cz) <= R.r + 1) return true; }
+      const d = DEFS[R.tool]; if (d && d.cov && this.cov[d.cov] && this.inb(x, z) && this.cov[d.cov][this.idx(x, z)] > 0.15) return true;
+      return false;
+    }
     titleAndRequests() {
       const s = this.stats, ti = TITLES.reduce((a, e, k) => this.maxPop >= e.pop ? k : a, 0);
       if (this.flags.titleIdx === undefined) this.flags.titleIdx = ti;
@@ -1861,21 +1871,21 @@ const Sim = (function () {
       // atendidos / vencidos
       for (let k = this.requests.length - 1; k >= 0; k--) {
         const q = this.requests[k], R = REQS.find(e => e.id === q.id); if (!R) { this.requests.splice(k, 1); continue; }
-        const ok = this.buildings.some(b => R.kinds.includes(b.kind) && !(b.cons > 0) && Math.abs(b.x - q.x) <= R.r && Math.abs(b.z - q.z) <= R.r);
+        const ok = this.reqServed(R, q.x, q.z, false);
         if (ok) { this.money += q.prize; this.requests.splice(k, 1); this.counters.reqDone = (this.counters.reqDone || 0) + 1; this.hoodJoy = this.hoodJoy || []; this.hoodJoy.push({ x: q.x, z: q.z, m: 12 }); this.event(`🙌 ${q.hood} adorou! Pedido atendido: +${'$'} ${q.prize.toLocaleString('pt-BR')} e moradores mais felizes por um ano.`, 'good', q.x, q.z); continue; }
         if (--q.left <= 0) { this.requests.splice(k, 1); this.event(`😕 ${q.hood} ficou sem o que pediu (${R.txt.replace(/^(quer|pede|precisa de) /, '')}).`, 'warn', q.x, q.z); }
       }
       if (this.hoodJoy) this.hoodJoy = this.hoodJoy.filter(j => --j.m > 0);
       // pedido novo de vez em quando
-      if (s.pop >= 80 && this.requests.length < 2 && Math.random() < 0.12) {
+      if (s.pop >= 80 && this.requests.length < 2 && Math.random() < 0.06) {
         const homes = this.buildings.filter(b => b.kind === 'R' && !(b.cons > 0) && !b.abandoned); if (!homes.length) return;
         const h = homes[Math.floor(Math.random() * homes.length)];
         const opts = REQS.filter(R => (!R.min || s.pop >= R.min) && (DEFS[R.tool] ? this.isUnlocked(R.tool) : true) && !this.requests.some(q => q.id === R.id) &&
-          !this.buildings.some(b => R.kinds.includes(b.kind) && Math.abs(b.x - h.x) <= R.r && Math.abs(b.z - h.z) <= R.r));
+          !this.reqServed(R, h.x, h.z, true));
         if (!opts.length) return;
         const R = opts[Math.floor(Math.random() * opts.length)], hood = this.hoodAt(h.x, h.z).name, prize = Math.round((800 + s.pop * 0.6) / 50) * 50;
-        this.requests.push({ id: R.id, x: h.x, z: h.z, hood, left: 12, prize });
-        this.event(`📣 ${hood} ${R.txt}. Prazo: 1 ano. Prêmio: ${'$'} ${prize.toLocaleString('pt-BR')}.`, 'info', h.x, h.z);
+        this.requests.push({ id: R.id, x: h.x, z: h.z, hood, left: 24, prize });
+        this.event(`📣 ${hood} ${R.txt}. Prazo: 2 anos. Prêmio: ${'$'} ${prize.toLocaleString('pt-BR')}. Toque para ver onde.`, 'info', h.x, h.z);
       }
     }
     budgetOf(kind) { const a = budgetAreaOf(kind); return a && this.budget && this.budget[a] ? this.budget[a] / 100 : 1; }
@@ -7675,6 +7685,21 @@ const R3 = (function () {
     }
     return tile;
   }
+  // tocar num prédio: acerta a caixa do prédio na tela (não só o chão embaixo dele) e o balão laranja dos pedidos
+  const pickBox = new THREE.Box3(), pickV = new THREE.Vector3();
+  function pickBuilding(px, py) {
+    if (!city) return null;
+    ndc.set((px / width) * 2 - 1, -(py / height) * 2 + 1); raycaster.setFromCamera(ndc, camera); const ray = raycaster.ray;
+    let best = null, bd = Infinity;
+    for (const [, m] of reqPins) { const d = ray.distanceToPoint(m.position), sc = m.scale.x || 1; if (d < 0.3 * sc) { const t = ray.origin.distanceTo(m.position); if (t < bd) { bd = t; best = { x: Math.round(m.position.x + HW - 0.5), z: Math.round(m.position.z + HH - 0.5), pin: true }; } } }
+    for (const b of city.buildings) {
+      const S = b.size || 1, w = b.w || S, dd = b.d || S, i = city.idx(b.x, b.z), y0 = tileY(i), me = bmeta.get(b.id), top = Math.max(0.25, me && me.top ? me.top : 0.4);
+      pickBox.min.set(b.x - HW + 0.04, y0, b.z - HH + 0.04); pickBox.max.set(b.x - HW + w - 0.04, y0 + top, b.z - HH + dd - 0.04);
+      if (ray.intersectBox(pickBox, pickV)) { const t = ray.origin.distanceTo(pickV); if (t < bd) { bd = t; best = { x: b.x, z: b.z, id: b.id }; } }
+    }
+    return best ? Object.assign(best, { inside: true }) : null;
+  }
+  function toScreen(x, z, h) { const v = new THREE.Vector3(x - HW + 0.5, (city && city.inb(x, z) ? tileY(city.idx(x, z)) : 0) + (h || 0), z - HH + 0.5).project(camera); return { x: (v.x + 1) / 2 * width, y: (1 - v.y) / 2 * height }; }
   function setCursor(o) {
     if (!o || !o.visible) { cursorMesh.visible = false; return; }
     const s = o.size || 1;
@@ -8025,7 +8050,7 @@ const R3 = (function () {
     renderer.render(scene, camera);
   }
 
-  return { init, resize, setCity, setStyle, setShadows, setQuality, frame, pickTile, setCursor, setRect, setOverlay, pan, rotate, zoom, centerOn, getCam, setCam,
+  return { init, resize, setCity, setStyle, setShadows, setQuality, frame, pickTile, pickBuilding, toScreen, setCursor, setRect, setOverlay, pan, rotate, zoom, centerOn, getCam, setCam,
     setMode, canStartAt, setInput, addLook, getSpeedKmh, getPlayerTile, takeTravel, capture, getMode: () => mode,
     setGhost, setCoverage, setTiles, setRain, getRain: () => weather.rain, agentCounts: () => ({ vehicles: agents.length, people: peds.length }), firstAgent: t => { const a = agents.find(q => q.type === t && q.px !== undefined); return a ? { x: a.px + HW, z: a.pz + HH } : null; }, trainDbg: () => trainMeshes ? [trainMeshes.lb.count, trainMeshes.lb.instanceColor ? Array.from(trainMeshes.lb.instanceColor.array.slice(0, 6)) : null, trainMeshes.lb.material.vertexColors] : null, trainInfo: () => trains.map(t => ({ line: t.lineId, d: +t.d.toFixed(1), total: +t.rt.total.toFixed(1), wait: +t.wait.toFixed(1) })), agentTypes: () => { const o = {}; for (const a of agents) o[a.type] = (o[a.type] || 0) + 1; return o; }, rideEv: () => Object.assign({ try: rideTry.metro }, rideEv), metroLineOf: (a, b) => { const r = metroLineOf(a, b); return r === false ? false : r ? r.name : null; }, debugZoom: v => { minDist = v; }, carSpots: () => agents.filter(a => a.px !== undefined).map(a => [a.px, a.pz, a.spec]), debugPark: n => { const L = refreshLists(-99); lists = null; for (const pk of L.parks) for (let k = 0; k < (n || 4); k++) { const c = newPed([pk.r, pk.r], 'park', null, pk.b, L.res[0] || null); if (k % 2 && pk.b.kind === 'playground') { c.kid = true; c.size = 0.65; } c.state = 'act'; c.lx = pk.b.x - HW + 0.2 + Math.random() * 0.6; c.lz = pk.b.z - HH + 0.2 + Math.random() * 0.6; c.act = pickActivity(c, pk.b); peds.push(c); } return L.parks.map(p => [p.b.kind, p.b.x, p.b.z]).concat(L.stadiums.map(p => ['stadium', p.b.x, p.b.z])); }, trafficStats: () => { let st = 0, mv = 0, blk = 0; for (const a of agents) { if (a.state === 'wait' || a.state === 'parked') continue; if ((a.v || 0) < 0.05) { st++; if ((a.block || 0) > 2) blk++; } else mv++; } const acts = {}; for (const c of peds) { const k = c.state === 'act' ? c.act.kind : c.state; acts[k] = (acts[k] || 0) + 1; } for (const a of agents) if (a.pass && a.pass.length) acts.onbus = (acts.onbus || 0) + a.pass.length; let ov = 0; const live = agents.filter(a => a.px !== undefined && a.state !== 'arrive' && a.state !== 'curb' && !(a.fadeIn < 0.9)); acts.curb = agents.filter(a => a.state === 'curb').length; acts.cits = citStats(); { const e = entryIdx(), ty = {}; let fromE = 0; for (const a of agents) { const k = a.type + ':' + a.state; ty[k] = (ty[k] || 0) + 1; if (a.state === 'go' && a.path[0] === e) fromE++; } acts.types = ty; acts.fromEntry = fromE; } acts.signals = signals.length; acts.pedHold = peds.filter(c => c.holdT > 0).length; acts.pedCross = peds.filter(c => c.crossK > 0).length; for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) { const a = live[i], o = live[j], dx = o.px - a.px, dz = o.pz - a.pz, hx = Math.sin(a.rotY), hz = Math.cos(a.rotY), al = Math.abs(dx * hx + dz * hz), sd = Math.abs(dx * hz - dz * hx); if (al < (vLen(a) + vLen(o)) / 2 * 0.8 && sd < 0.14) { ov++; (acts.pairs = acts.pairs || []).push([a, o].map(q => `${q.type}/${q.state}/s${q.seg}of${q.path.length}/t${q.t.toFixed(2)}/v${(q.v || 0).toFixed(2)}/g${q.ghost > 0 ? 1 : 0}/f${q.force > 0 ? 1 : 0}/blk${(q.blockAll || 0).toFixed(0)}/L${q.lane}/r${city.road[q.path[q.seg]]}/${q.path[q.seg]}>${q.path[q.seg + 1]}`).join('  |  ')); } } acts.overlaps = ov; acts.why = {}; for (const a of agents) if ((a.v || 0) < 0.05 && a.state !== 'wait' && a.state !== 'parked') acts.why[a.why || '?'] = (acts.why[a.why || '?'] || 0) + 1; acts.ghosts = agents.filter(a => a.ghost > 0).length; acts.lanes = [agents.filter(a => a.lane === 0).length, agents.filter(a => a.lane === 1).length]; const L = lists || {}; acts.withRide = peds.filter(c => c.ride).length; acts.buses = agents.filter(a => a.spec === 'bus').length; acts.stops = (L.busStops || []).length; acts.metros = (L.metros || []).length; acts.long = peds.filter(c => c.path.length > rideMin).length; return { cars: agents.length, moving: mv, stopped: st, blocked: blk, peds: peds.length, acts }; }, poseTest: (side, ped) => { const L = refreshLists(-99); lists = null; let best = null; for (let k = 0; k < 40 && L.res.length > 1; k++) { const p = bfsPath(rnd(L.res).r, rnd(L.jobs.length ? L.jobs : L.res).r); if (!p || p.length < 4) continue; let turns = 0; for (let q = 2; q < p.length; q++) if (p[q] - p[q - 1] !== p[q - 1] - p[q - 2]) turns++; if (!best || turns > best.turns) best = { p, turns }; } if (!best) return null; const c = { path: best.p, seg: 0, t: 0, speed: 1, state: 'go' }; let last = null, maxStep = 0, maxRot = 0, n = 0, minStep = 9; for (;;) { const q = agentPose(c, side, 0.01, !ped); if (q === 'end' || !q || n++ > 20000) break; if (last) { minStep = Math.min(minStep, Math.hypot(q.x - last.x, q.z - last.z)); maxStep = Math.max(maxStep, Math.hypot(q.x - last.x, q.z - last.z)); let dr = Math.abs(q.rot - last.rot); if (dr > Math.PI) dr = 2 * Math.PI - dr; maxRot = Math.max(maxRot, dr); } last = q; } return { turns: best.turns, len: best.p.length, minStep: +minStep.toFixed(4), maxStep: +maxStep.toFixed(4), maxRotDeg: +(maxRot * 57.3).toFixed(1) }; }, debugStep: (dt, n, rm) => { if (rm) rideMin = rm; for (let k = 0; k < n; k++) updateAgents(dt); }, debugPath: (p, n) => { for (let k = 0; k < (n || 3); k++) { const a = addAgent(k % 3 === 2 ? 'truck' : 'car', k % 2 ? p.slice().reverse() : p); if (a) { a.seg = 1 + k; a.t = 0.3; a.fadeIn = 1; } const c = newPed(k % 2 ? p : p.slice().reverse(), 'visit', null, null, null); c.seg = 1 + k; c.t = 0.6; peds.push(c); } updateAgents(0.001); return agents.length + '/' + peds.length; }, hubStep: (dt, n) => { for (let i = 0; i < n; i++) updateHubs(dt, i * dt); return [...hubs.values()].map(h => ({ k: h.kind, phase: h.phase, s: h.s && +h.s.toFixed(1), L: h.L && +h.L.toFixed(1), off: h.off, n: h.pts && h.pts.length, cruise: h.cruise, x: h.x, z: h.z, ox: h.ox, oz: h.oz, wd: h.x !== undefined && city.terrain[Math.floor(h.z + HH) * W + Math.floor(h.x + HW)], wo: h.ox !== undefined && city.terrain[Math.floor(h.oz + HH) * W + Math.floor(h.ox + HW)], TW: Sim.T.WATER })); }, pickCit, citInfo, followCit, citStats, sigSpots: () => signals.map(g => [g.x, g.z]), fireworks, pedSpots: () => peds.filter(c => c.px !== undefined).map(c => [c.px, c.pz]), debugBike: (p, n) => { for (let k = 0; k < n; k++) { const c = newPed(k % 2 ? p.slice().reverse() : p, 'visit', null, null, null); c.bike = new THREE.Color(rnd(BIKES)); c.speed *= 2.6; c.lat = 0.465; c.seg = k % (p.length - 2); c.t = 0.5; peds.push(c); } return peds.length; }, heliSpots: () => helis.map(h => [+h.x.toFixed(2), +h.y.toFixed(2), +h.z.toFixed(2), h.phase]), heliPads: () => { const o = []; for (const [, m] of bmeta) if (m && m.pads) o.push(...m.pads); return o; }, debugHeli: (n, adv) => { for (let k = 0; k < (n || 1); k++) updateHelis(0.016, true); for (let k = 0; k < (adv || 0); k++) updateHelis(0.05); return helis.map(h => [+h.x.toFixed(1), +h.y.toFixed(2), +h.z.toFixed(1), h.phase, h.pad.kind]); }, festInfo: () => ({ carts: [...carts.values()].map(c => [+c.g.position.x.toFixed(2), +c.g.position.z.toFixed(2), c.open]), lights: xmasPts.length, xmas: xmasOn }), citDebug: () => { const o = { log: citLog, n: cits.length, purp: {}, like: {}, at: {} }; for (const c of cits) { o.like[c.like] = (o.like[c.like] || 0) + 1; o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] = (o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] || 0) + 1; } o.tod = +tod.toFixed(2); o.day = dayN; return o; }, setHoodMark, setRoutes, showLines, lineStats, stopStats, busInfo: () => agents.filter(a => a.spec === 'bus').map(a => ({ line: a.lineId || 0, li: a.li, pass: (a.pass || []).length, st: a.state })), debugCarPath: (a, b) => { const p = carPath(a, b); return p ? p.map(t => [t % W, (t / W) | 0]) : null; }, whyDump: () => { const o = {}; for (const a of agents) { if ((a.v || 0) >= 0.05 || (a.state !== 'go' && a.state !== 'return')) continue; const B = a.path[a.seg + 1], k = (a.why || '-') + (B !== undefined && isSignal(B) ? '@sig' + sigState(B, a.path[a.seg]) : '') + ':q' + (a.qd || 0); o[k] = (o[k] || 0) + 1; } return o; }, sigDump: () => [...sigCtl.values()].map(c => ({ q: (sigClu.get(c.key) || { groups: [] }).groups.map(g => g.map(k => { const l = laneMap.get(c.arms[2 * k] * N + c.arms[2 * k + 1]); return l ? l.length : 0; }).join('+')).join(' | '), k: c.key, ph: c.ph, cur: c.cur, el: +(sigT - c.t0).toFixed(1), gap: +(c.gapT || 0).toFixed(1), n: (sigClu.get(c.key) || {}).groups ? sigClu.get(c.key).groups.length : -1, cars: c.cars, pw: +(sigT - (pedWant.get(c.key) || -99)).toFixed(1) })), bikeSpots: () => peds.filter(c => c.bike && c.px !== undefined).map(c => [c.px, c.pz, c.state]),
     trafDiag: reset => { const o = { n: 0, stuck: 0, why: {}, kinds: {}, ctx: {}, ev: Object.assign({}, tEv), sigAdj: 0 };
@@ -8225,7 +8250,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":70,"date":"2026-11-28","notes":["🚆 Trem! Em Ruas → 🛤️ Trilho ($30 a quadra), desenhe a ferrovia como uma rua; ela pode cruzar ruas (passagem de nível). Em Serviços → 🚉 Estação de trem (libera com 1.500 moradores), encoste a estação no trilho. Depois, em 🚆 Linha de trem ($4000), toque nas estações na ordem e de novo na primeira.","Os trens têm locomotiva e 2 vagões na cor da linha, param 4 segundos em cada estação e levam gente entre estações da mesma linha. Ferrovia que chega à borda do mapa liga a cidade a outras: mais turistas e mais procura por indústria e comércio.","Novas conquistas: Maria-fumaça e Estrada de ferro.","🚋 VLT (bonde moderno): em Serviços → Linha de VLT ($2000), toque nos pontos de ônibus na ordem e de novo no primeiro. Os trilhos aparecem na rua, o VLT tem dois vagões na cor da linha, leva o dobro de gente do ônibus e embarca mais rápido. Ajuste os bondes no painel Linhas.","Nova conquista: Bonde."]};
+  const APP_VERSION = {"v":71,"date":"2026-11-28","notes":["🚜 Demolir ficou fácil: botão próprio na barra de baixo, e um toque num prédio já derruba (casa, loja ou indústria sai junto com a zona, para não nascer outra no lugar). Errou? ↶ Desfazer. No painel do prédio: “Demolir e tirar a zona” ou “Só o prédio”.","Tocar em prédio ficou mais certeiro: vale tocar em qualquer parte do prédio na tela (telhado, fachada), não só no chão embaixo dele. Tocar no balão laranja abre o pedido.","Avisos: toque em qualquer parte do aviso para ir direto ao lugar (aproxima, abre o prédio e volta para a velocidade normal). Avisos com lugar ficam 10 segundos na tela.","Pedidos dos bairros: prazo de 2 anos (era 1), aparecem com menos frequência e só quando falta mesmo (conta a área de cobertura dos serviços, não só a distância). O painel da casa mostra o pedido com o botão Resolver agora.","🚆 Trem! Em Ruas → 🛤️ Trilho ($30 a quadra), desenhe a ferrovia como uma rua; ela pode cruzar ruas (passagem de nível). Em Serviços → 🚉 Estação de trem (libera com 1.500 moradores), encoste a estação no trilho. Depois, em 🚆 Linha de trem ($4000), toque nas estações na ordem e de novo na primeira."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -8265,10 +8290,17 @@ const Snd = (function () {
       const b = document.createElement('button'); b.className = 'btn small'; b.type = 'button'; b.textContent = action.label;
       b.addEventListener('click', e => { e.stopPropagation(); action.fn(); el.remove(); }); el.appendChild(b);
     } else el.textContent = text;
-    el.addEventListener('click', () => dismissToast(el));
+    el.addEventListener('click', () => { if (action) { action.fn(); el.remove(); } else dismissToast(el); });
     box.appendChild(el);
     state.lastToastAt = performance.now();
     setTimeout(() => dismissToast(el), ms || (kind === 'warn' ? 5000 : 3500));
+  }
+  function goTo(x, z, open) {
+    if (x === undefined || x === null) return;
+    if (state.explore) exitExplore();
+    const cm = R3.getCam(); R3.centerOn(x, z); R3.setCam({ dist: Math.min(cm.dist || 20, 8) });
+    if ((state.speed || 1) > 1) setSpeed(1);
+    if (open !== false) openPanel('info', { x, z });
   }
   function updateNewsBadge() {
     const b = $('#news-badge'); if (!b) return;
@@ -8297,8 +8329,8 @@ const Snd = (function () {
       if (e.text.startsWith('🎯')) sfx('mission'); else if (e.text.startsWith('🏆')) sfx('achievement');
       else if (e.pri === 'urgent') sfx(e.text.includes('a caminho') ? 'siren' : 'fire');
       if (shown || !wantsToast(e, now)) continue;
-      const action = (e.x !== undefined && e.x !== null) ? { label: 'Ver', fn: () => { if (state.explore) exitExplore(); R3.centerOn(e.x, e.z); openPanel('info', { x: e.x, z: e.z }); } } : null;
-      toast(e.text, e.kind, e.pri === 'urgent' ? 6000 : e.kind === 'warn' ? 5000 : 3500, action);
+      const action = (e.x !== undefined && e.x !== null) ? { label: 'Ver', fn: () => goTo(e.x, e.z) } : null;
+      toast(e.text, e.kind, action ? 10000 : e.pri === 'urgent' ? 6000 : e.kind === 'warn' ? 5000 : 3500, action);
       state.lastToastText = e.text; state.lastToastKey = e.text.slice(0, 18); state.lastToastTextAt = now; if (e.pri === 'urgent') state.lastUrgentAt = now; shown = true;
     }
     c.events.length = 0;
@@ -8309,6 +8341,7 @@ const Snd = (function () {
   /* ---------- ferramentas por categoria ---------- */
   const CATS = [
     { id: 'hand', ic: '✋', lb: 'Mover', tools: [] },
+    { id: 'demolish', ic: '🚜', lb: 'Demolir', tools: ['bulldoze'] },
     { id: 'roads', ic: '🛣️', lb: 'Ruas', tools: ['road', 'avenue', 'rail', 'oneway', 'rbt', 'bulldoze'] },
     { id: 'zones', ic: '🏘️', lb: 'Zonas', tools: ['zoneR', 'zoneRH', 'zoneC', 'zoneCH', 'zoneO', 'zoneI'] },
     { id: 'energy', ic: '⚡', lb: 'Energia', tools: ['wind', 'solar', 'coal', 'water'] },
@@ -8329,7 +8362,7 @@ const Snd = (function () {
     metroline: { ic: '🚇', lb: 'Linha de metrô', cost: 3000, hint: 'Toque nas estações de metrô na ordem e, para fechar, de novo na primeira ($3000 a linha, mais manutenção por trem). Com linhas, o metrô só leva gente entre estações da mesma linha; mais trens = menos espera.' },
     oneway: { ic: '⬆️', lb: 'Mão única', cost: 5, hint: 'Toque no começo do trecho e depois no fim: os carros só andam nesse sentido ($5 por quadra). Cruzamentos ficam de fora. Repita no mesmo trecho e sentido para voltar a mão dupla.' },
     rbt: { ic: '⭕', lb: 'Rotatória', cost: 300, hint: 'Toque num cruzamento para trocar o semáforo por uma rotatória ($300): ninguém espera sinal, cada um entra quando dá. Toque de novo para tirar.' },
-    bulldoze: { ic: '🚜', lb: 'Demolir', cost: 3, hint: 'Toque no item e de novo no mesmo lugar para demolir ($3 por item); ou marque uma área com dois cantos. Zonas vazias saem de graça.' },
+    bulldoze: { ic: '🚜', lb: 'Demolir', cost: 3, hint: 'Toque num prédio para derrubar na hora (prédio de casa, loja ou indústria sai junto com a zona; errou? ↶ Desfazer). Rua e trilho: toque e toque de novo; ou marque uma área com dois cantos. Zonas vazias saem de graça.' },
     zoneR: { ic: '🏠', lb: 'Casas', cost: 4, hint: 'Baixa densidade: só casas. Toque nos dois cantos da área e de novo no último para zonear ($4 por quadra). Precisa de rua, energia e água por perto.' },
     zoneRH: { ic: '🏢', lb: 'Prédios', cost: 4, hint: 'Alta densidade: começam casas que viram prédios e torres assim que a cidade cresce (prédios a partir de 300 habitantes, torres a partir de 1.500; precisa de escola por perto). Passe por cima de casas para mudar a densidade.' },
     zoneO: { ic: '🏢', lb: 'Escritórios', cost: 4, hint: 'Escritórios dão muitos empregos limpos (sem poluição, sem caminhões) e rendem bem, mas precisam de moradores com estudo: escola e universidade perto das casas. Liberam com 600 moradores.' },
@@ -8664,6 +8697,8 @@ const Snd = (function () {
   function tapTile0(x, z, ptype) {
     const c = state.city, tool = state.tool;
     if (tool === 'hand') { openPanel('info', { x, z }); sfx('open'); return; }
+    // demolir prédio: um toque só (tem Desfazer); rua, trilho e área continuam com dois toques
+    if (tool === 'bulldoze' && !state.pending && c.inb(x, z) && c.bld[c.idx(x, z)] >= 0) { applyTiles('bulldoze', [{ x, z }]); return; }
     if (tool === 'busline' || tool === 'metroline' || tool === 'tramline' || tool === 'trainline') {
       const train = tool === 'trainline', metro = tool === 'metroline' || train, kd = train ? 'trainst' : metro ? 'metro' : 'bus', b = c.bmap.get(c.bld[c.idx(x, z)]), mode = train ? 'train' : metro ? 'metro' : tool === 'tramline' ? 'tram' : 'bus';
       if (!b || b.kind !== kd) { toast(train ? 'Toque numa estação de trem (construa em Serviços e ligue com trilhos).' : metro ? 'Toque numa estação de metrô (construa as estações antes, em Serviços).' : 'Toque num ponto de ônibus (construa os pontos antes, em Serviços).', 'warn'); return; }
@@ -8788,7 +8823,8 @@ const Snd = (function () {
     const p = pointerPos(e);
     const quick = performance.now() - d.t < 700;
     if (!d.moved && quick) {
-      const tile = R3.pickTile(p.x, p.y), cid = state.tool === 'hand' && d.mode !== 'rotate' ? R3.pickCit(p.x, p.y) : -1;
+      let tile = R3.pickTile(p.x, p.y); const cid = state.tool === 'hand' && d.mode !== 'rotate' ? R3.pickCit(p.x, p.y) : -1;
+      if ((state.tool === 'hand' || state.tool === 'bulldoze') && d.mode !== 'rotate' && cid < 0 && R3.pickBuilding) { const bt = R3.pickBuilding(p.x, p.y); if (bt) tile = bt; }
       if (cid >= 0) { openPanel('cit', cid); sfx('open'); }
       else if (tile && tile.inside && d.mode !== 'rotate') tapTile(tile.x, tile.z, e.pointerType);
     } else if (d.mode === 'rect' && d.moved && d.tile && d.tile.inside && d.lastTile) {
@@ -9085,6 +9121,9 @@ const Snd = (function () {
     let title = 'Quarteirão';
     const after = body => {
       const dem = body.querySelector('[data-demolish]');
+      const demK = body.querySelector('[data-demolish-keep]');
+      if (demK) demK.addEventListener('click', () => { const r = withUndo('Demolir', () => c.bulldoze(x, z, true)); if (!r.ok && r.reason) toast(r.reason, 'warn'); else { sfx('demolish'); state.dbDirty = true; renderPanel(); } });
+      body.querySelectorAll('[data-solve]').forEach(el => el.addEventListener('click', () => { closePanel(); if (el.dataset.cat) selectCat(el.dataset.cat); if (el.dataset.solve) setTool(el.dataset.solve); toast('Agora toque perto desta casa para construir.', 'info', 3500); }));
       if (dem) dem.addEventListener('click', () => { const r = withUndo('Demolir', () => c.bulldoze(x, z)); if (!r.ok && r.reason) toast(r.reason, 'warn'); else { sfx('demolish'); state.dbDirty = true; renderPanel(); } });
       const rt = body.querySelector('[data-rotate]');
       if (rt) rt.addEventListener('click', () => { const id = c.bld[c.idx(x, z)], bb = id >= 0 ? c.bmap.get(id) : null; if (!bb) return; bb.rot = ((bb.rot || 0) + 1) % 4; const sz = bb.size || 1; c.markChunk(bb.x, bb.z); c.markChunk(bb.x + (bb.w || sz) - 1, bb.z + (bb.d || sz) - 1); c.dirty.buildings = true; sfx('click'); state.dbDirty = true; });
@@ -9151,8 +9190,11 @@ const Snd = (function () {
         if (b.kind === 'bus' || b.kind === 'metro' || b.kind === 'trainst') parts.push(`<div class="row"><span>${b.kind === 'trainst' ? 'Linhas de trem' : b.kind === 'metro' ? 'Linhas de metrô' : 'Linhas de ônibus'}</span><b>${(c.lines || []).filter(l => l.stops.some(q => q.x === b.x && q.z === b.z)).map(l => `<span style="color:${l.color}">●</span> ${esc(l.name)}`).join(' ') || 'nenhuma'} <button class="btn small ghost" data-lines>Linhas ›</button></b></div>`);
         if (d.radius) { parts.push(`<div class="row"><span>Alcance</span><b>${Math.round(d.radius * (bo ? bo.R : 1) * 10) / 10} quadras</b></div><p class="sub">A área atendida está colorida no mapa enquanto este painel estiver aberto.</p>`); R3.setCoverage({ kind: b.kind, x: b.x, z: b.z }); state.coverFromPanel = true; }
       }
+      { const S = b.size || 1, rqs = c.requestList().filter(q => q.x >= b.x && q.x < b.x + (b.w || S) && q.z >= b.z && q.z < b.z + (b.d || S));
+        for (const q of rqs) parts.unshift(`<div class="mission current"><div class="mh"><b>📣 Pedido de ${esc(q.hood)}</b></div><p>Os moradores daqui ${esc(q.txt)}. Faltam ${q.left} ${q.left === 1 ? 'mês' : 'meses'} · prêmio ${fmt(q.prize)}.</p><div class="actions"><button class="btn small" data-solve="${esc(q.tool || '')}" data-cat="${esc(q.cat || '')}">🛠️ Resolver agora</button></div></div>`); }
       common();
-      parts.push('<div class="actions"><button class="btn ghost" data-center>Centralizar</button>' + (b.kind !== 'port' && b.kind !== 'cruise' ? '<button class="btn ghost" data-rotate>🔄 Girar</button>' : '') + '<button class="btn ghost" data-walk>Andar aqui</button><button class="btn danger" data-demolish>Demolir</button></div>');
+      const zb = !!Sim.ZSTAT[b.kind];
+      parts.push('<div class="actions"><button class="btn ghost" data-center>Centralizar</button>' + (b.kind !== 'port' && b.kind !== 'cruise' ? '<button class="btn ghost" data-rotate>🔄 Girar</button>' : '') + '<button class="btn ghost" data-walk>Andar aqui</button>' + (zb ? '<button class="btn ghost" data-demolish-keep title="Derruba o prédio e deixa a zona: logo nasce outro">Só o prédio</button>' : '') + `<button class="btn danger" data-demolish>${zb ? 'Demolir e tirar a zona' : 'Demolir'}</button></div>`);
     } else if (c.road[i]) {
       const bridge = c.terrain[i] === T.WATER, type = c.road[i];
       const tr = c.traffic[i];
@@ -9313,8 +9355,7 @@ const Snd = (function () {
     return {
       title: 'Notícias', html, after: body => body.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => {
         const e = c.log[Number(b.dataset.go)]; if (!e) return;
-        if (state.explore) exitExplore();
-        R3.centerOn(e.x, e.z); openPanel('info', { x: e.x, z: e.z }); sfx('click');
+        goTo(e.x, e.z); sfx('click');
       }))
     };
   }
