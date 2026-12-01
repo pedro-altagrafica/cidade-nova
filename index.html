@@ -520,7 +520,7 @@ const Sim = (function () {
   };
   // ampliação: construções iguais encostadas e alinhadas viram um complexo (retângulo de até [largura, fundo] unidades),
   // com alcance maior, atendimento mais forte, manutenção menor e, nas usinas, mais produção
-  const COMBO = { police: [4, 3], fire: [4, 3], parking: [4, 3], school: [3, 2], hospital: [3, 2], university: [3, 2], bus: [4, 2], metro: [3, 2], landfill: [3, 2], recycling: [3, 2],
+  const COMBO = { police: [4, 3], fire: [4, 3], parking: [4, 3], school: [3, 2], hospital: [3, 2], university: [3, 2], bus: [4, 2], metro: [3, 2], landfill: [3, 2], recycling: [3, 2], cemetery: [4, 3],
     park: [4, 4], plaza: [4, 4], garden: [4, 4], playground: [3, 3], fountain: [3, 3], solar: [3, 3], water: [4, 3], wind: [4, 4], coal: [3, 2], amusement: [2, 2], promenade: [12, 12] };
   // limite das construções especiais: cresce com a população (um a mais a cada `per` habitantes)
   const maxOf = (kind, pop) => { const d = DEFS[kind]; if (!d || !d.max) return Infinity; return Math.max(d.max, d.per ? Math.floor((pop || 0) / d.per) : 0); };
@@ -971,11 +971,12 @@ const Sim = (function () {
       const i = this.idx(x, z);
       if (!this.isOwned(x, z)) return { ok: false, reason: 'Compre este terreno primeiro (categoria Terreno).' };
       if (this.rail[i]) return { ok: true, nothing: true };
-      if (this.terrain[i] === T.WATER) return { ok: false, reason: 'Trilho não passa na água (ainda).' };
+      const water = this.terrain[i] === T.WATER, cost = water ? 150 : 30;   // na água vira ponte
+      if (water && this.road[i]) return { ok: false, reason: 'Aqui já tem ponte de rua.' };
       if (this.road[i] === 3) return { ok: false, reason: 'O trilho não cruza a rodovia.' };
       if (this.bld[i] >= 0) return { ok: false, reason: 'Demolir o prédio primeiro.' };
-      if (this.money < 30) return { ok: false, reason: 'Dinheiro insuficiente.' };
-      this.money -= 30; this.rail[i] = 1;
+      if (this.money < cost) return { ok: false, reason: 'Dinheiro insuficiente.' };
+      this.money -= cost; this.rail[i] = 1;
       if (this.zone[i]) { this.zone[i] = 0; this.dirty.zones = true; }
       this.clearForest(i); this.railVer = (this.railVer || 0) + 1; this.markChunk(x, z);
       return { ok: true };
@@ -1868,18 +1869,20 @@ const Sim = (function () {
     }
 
     // envelhecimento: a cidade envelhece com o tempo; hospital perto faz viver mais; quem morre precisa de cemitério
+    // vagas de um cemitério: juntando vários num complexo, cada um ganha +15% por vizinho (até +45%)
+    graveCap(b) { const g = this.groupOf(b); return Math.round(DEFS.cemetery.graves * (g ? Math.min(1.45, 1 + 0.15 * (g.n - 1)) : 1)); }
     agingStep() {
       const s = this.stats, pop = s.pop || 0;
       let hS = 0, hN = 0; for (const b of this.buildings) if (b.kind === 'R' && b.occ > 0) { hS += this.cov.hospital[this.idx(b.x, b.z)]; hN++; }
       const hosp = hN ? hS / hN : 0, grow = this.history.length > 1 ? (pop - (this.history[this.history.length - 1].pop || 0)) / Math.max(50, pop) : 0;
       const tgt = clamp(0.08 + this.year * 0.012 - grow * 2, 0.06, 0.32); this.elderly += (tgt - this.elderly) * 0.05;
       s.elderly = this.elderly; s.lifeExp = Math.round(68 + 14 * hosp); s.hospAvg = hosp;
-      const cems = this.buildings.filter(b => b.kind === 'cemetery' && !(b.cons > 0)), cap = cems.length * DEFS.cemetery.graves;
+      const cems = this.buildings.filter(b => b.kind === 'cemetery' && !(b.cons > 0)), capOf = b => this.graveCap(b), cap = cems.reduce((a, b) => a + capOf(b), 0);
       for (const k of Object.keys(this.graveUse)) if (!this.bmap.get(+k)) delete this.graveUse[k];
       let deaths = 0;
       if (pop >= 400) { this.deathCarry += pop * this.elderly * 0.01 * (1 - 0.5 * hosp); deaths = Math.floor(this.deathCarry); this.deathCarry -= deaths; }
       s.deaths = deaths; let todo = deaths + this.deadWait;
-      for (const b of cems) { const u = this.graveUse[b.id] || 0, put = Math.min(todo, DEFS.cemetery.graves - u); if (put > 0) { this.graveUse[b.id] = u + put; todo -= put; } }
+      for (const b of cems) { const u = this.graveUse[b.id] || 0, put = Math.min(todo, capOf(b) - u); if (put > 0) { this.graveUse[b.id] = u + put; todo -= put; } }
       this.deadWait = todo;
       const used = cems.reduce((a, b) => a + (this.graveUse[b.id] || 0), 0); s.graves = { used, cap }; s.deadWait = this.deadWait;
       if (deaths > 0 && !cems.length && !this.flags.cemHint) { this.flags.cemHint = true; this.event('🕯️ Os primeiros moradores idosos faleceram. Construa um cemitério (em Serviços) antes que falte lugar.', 'warn'); }
@@ -3936,13 +3939,17 @@ const R3 = (function () {
       case 'cemetery': {
         // gramado murado com fileiras de lápides, ciprestes e uma capela no fundo
         base([0.42, 0.6, 0.36], 0.02); const WALL = [0.78, 0.76, 0.72], STN = [0.72, 0.72, 0.74], CY = [0.16, 0.36, 0.2];
-        for (const [a0, b0, a1, b1] of [[0.04, 0.04, 1.96, 0.08], [0.04, 1.92, 1.96, 1.96], [0.04, 0.04, 0.08, 1.96], [1.92, 0.04, 1.96, 1.96]]) solidBox(tb, x + a0, 0, z + b0, x + a1, 0.09, z + b1, WALL);
+        const cemAt = (dx, dz) => { const xx = b.x + dx, zz = b.z + dz; if (!city.inb(xx, zz)) return false; const o = city.bmap.get(city.bld[city.idx(xx, zz)]); return !!o && o !== b && o.kind === 'cemetery'; };
+        const openS = [cemAt(0, -1), cemAt(0, 2), cemAt(-1, 0), cemAt(2, 0)];
+        [[0.04, 0.04, 1.96, 0.08], [0.04, 1.92, 1.96, 1.96], [0.04, 0.04, 0.08, 1.96], [1.92, 0.04, 1.96, 1.96]].forEach(([a0, b0, a1, b1], wi) => { if (!openS[wi]) solidBox(tb, x + a0, 0, z + b0, x + a1, 0.09, z + b1, WALL); });
         for (let rz = 0; rz < 4; rz++) for (let rx = 0; rx < 6; rx++) { if (rz >= 2 && rx >= 4) continue; const tx = x + 0.25 + rx * 0.26, tz = z + 0.3 + rz * 0.3, tall = (rx + rz) % 3 === 0 ? 0.13 : 0.09; solidBox(tb, tx - 0.05, 0, tz - 0.015, tx + 0.05, tall, tz + 0.015, STN); if (tall > 0.1) solidBox(tb, tx - 0.04, tall - 0.04, tz - 0.016, tx + 0.04, tall - 0.025, tz + 0.016, STN); tb.top(tx - 0.05, tz + 0.02, tx + 0.05, tz + 0.15, 0.013, roofC, [0.35, 0.5, 0.3]); }
+        if (!openS[0] && !openS[2]) {   // num complexo de cemitérios, só o primeiro tem capela
         box(tb, x + 1.25, 0, z + 1.2, x + 1.8, fh * 1.2, z + 1.8, { floors: 1, cell: 'window', color: [0.92, 0.9, 0.85], roofColor: [0.45, 0.32, 0.28], r });
         hipRoof(tb, x + 1.22, x + 1.83, z + 1.17, z + 1.83, fh * 1.2, 0.2, [0.45, 0.32, 0.28], 0);
         solidBox(tb, x + 1.51, fh * 1.2 + 0.15, z + 1.49, x + 1.54, fh * 1.2 + 0.4, z + 1.52, [0.85, 0.82, 0.7]); solidBox(tb, x + 1.46, fh * 1.2 + 0.31, z + 1.49, x + 1.59, fh * 1.2 + 0.34, z + 1.52, [0.85, 0.82, 0.7]);
+        } else for (let rz = 0; rz < 2; rz++) for (let rx = 0; rx < 2; rx++) { const tx = x + 1.3 + rx * 0.26, tz = z + 1.35 + rz * 0.3; solidBox(tb, tx - 0.05, 0, tz - 0.015, tx + 0.05, 0.1, tz + 0.015, STN); }
         for (const [cxp, czp] of [[0.18, 1.75], [0.5, 1.8], [0.85, 1.75], [1.85, 0.25], [1.85, 0.7]]) { solidBox(tb, x + cxp - 0.07, 0, z + czp - 0.07, x + cxp + 0.07, 0.32, z + czp + 0.07, CY); solidBox(tb, x + cxp - 0.045, 0.32, z + czp - 0.045, x + cxp + 0.045, 0.48, z + czp + 0.045, CY); }
-        meta.top = fh * 1.2 + 0.4; break;
+        meta.top = (!openS[0] && !openS[2]) ? fh * 1.2 + 0.4 : 0.5; break;
       }
       case 'landfill': {
         base([0.55, 0.5, 0.4], 0.02);
@@ -4498,6 +4505,7 @@ const R3 = (function () {
     for (const [, g] of turbines) scene.remove(g); turbines.clear();
     for (const [, h] of hubs) scene.remove(h.mesh); hubs.clear();
     for (const [, list] of rides) for (const it of list) scene.remove(it.obj); rides.clear(); if (amb) { amb.lastYear = -1; amb.fw.shows.length = 0; for (const bt of amb.boats) bt.on = false; }
+    for (const m of stopMarks) scene.remove(m); stopMarks = [];
     trains.length = 0; if (trackMesh) { scene.remove(trackMesh); trackMesh.geometry.dispose(); } trackMesh = null; trackSeen = -1;
     agents.length = 0; cits.length = 0; homeCnt.clear(); followId = -1; carsSeeded = false; slotMap.clear(); smoke.length = 0; peds.length = 0; matches.clear(); sparks.length = 0; lists = null; fireSent.clear(); obstacles.clear(); setGhost(null); setCoverage(null); setTiles(null);
     buildTerrain(); rebuildFog(); rebuildZones(); rebuildTrees();
@@ -7186,11 +7194,13 @@ const R3 = (function () {
   function syncTracks() {
     if ((city.railVer || 0) === trackSeen && trackMesh !== null) return; trackSeen = city.railVer || 0;
     if (trackMesh) { scene.remove(trackMesh); trackMesh.geometry.dispose(); trackMesh = false; }
-    if (!city.rail) return; const gb = new GeoBuilder(), BAL = [0.5, 0.46, 0.42], TIE = [0.36, 0.26, 0.18], STEEL = [0.62, 0.62, 0.66]; let n = 0;
-    for (let i = 0; i < N; i++) { if (!city.rail[i]) continue; n++; const x = i % W, z = (i / W) | 0, cx = x - HW + 0.5, cz = z - HH + 0.5, y = tileY(i) + (city.road[i] ? 0.03 : 0.012), onRoad = !!city.road[i];
+    if (!city.rail) return; const gb = new GeoBuilder(), BAL = [0.5, 0.46, 0.42], TIE = [0.36, 0.26, 0.18], STEEL = [0.62, 0.62, 0.66], CON = [0.72, 0.71, 0.68]; let n = 0;
+    for (let i = 0; i < N; i++) { if (!city.rail[i]) continue; n++; const x = i % W, z = (i / W) | 0, cx = x - HW + 0.5, cz = z - HH + 0.5, wet = city.terrain[i] === T.WATER, y = railY(i) + (city.road[i] ? 0.03 : 0.012), onRoad = !!city.road[i];
+      if (wet) { solidBox(gb, cx - 0.2, y - 0.07, cz - 0.2, cx + 0.2, y - 0.01, cz + 0.2, CON); solidBox(gb, cx - 0.06, -0.6, cz - 0.06, cx + 0.06, y - 0.07, cz + 0.06, [0.62, 0.61, 0.58]); }
       const nb = []; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, zz = z + dz; if (xx >= 0 && zz >= 0 && xx < W && zz < H && city.rail[zz * W + xx]) nb.push([dx, dz]); }
       if (!nb.length) nb.push([1, 0], [-1, 0]); if (nb.length === 1) nb.push([-nb[0][0], -nb[0][1]]);
       for (const [dx, dz] of nb) { const ex = cx + dx * 0.5, ez = cz + dz * 0.5, x0 = Math.min(cx, ex), x1 = Math.max(cx, ex), z0 = Math.min(cz, ez), z1 = Math.max(cz, ez), hz = dx !== 0;
+        if (wet) { if (hz) solidBox(gb, x0, y - 0.07, z0 - 0.2, x1, y - 0.01, z1 + 0.2, CON); else solidBox(gb, x0 - 0.2, y - 0.07, z0, x1 + 0.2, y - 0.01, z1, CON); for (const sd of [-0.2, 0.2]) { if (hz) solidBox(gb, x0, y - 0.01, z0 + sd - 0.012, x1, y + 0.06, z0 + sd + 0.012, [0.45, 0.45, 0.48]); else solidBox(gb, x0 + sd - 0.012, y - 0.01, z0, x0 + sd + 0.012, y + 0.06, z1, [0.45, 0.45, 0.48]); } }
         if (!onRoad) { if (hz) solidBox(gb, x0 - 0.13, y - 0.01, z0 - 0.17, x1 + 0.13, y + 0.012, z1 + 0.17, BAL); else solidBox(gb, x0 - 0.17, y - 0.01, z0 - 0.13, x1 + 0.17, y + 0.012, z1 + 0.13, BAL);
           for (let t = 0.08; t < 0.5; t += 0.14) { const tx = cx + dx * t, tz = cz + dz * t; if (hz) solidBox(gb, tx - 0.025, y + 0.012, tz - 0.14, tx + 0.025, y + 0.026, tz + 0.14, TIE); else solidBox(gb, tx - 0.14, y + 0.012, tz - 0.025, tx + 0.14, y + 0.026, tz + 0.025, TIE); } }
         for (const off of [-0.085, 0.085]) { if (hz) solidBox(gb, x0 - 0.005, y + 0.026, z0 + off - 0.012, x1 + 0.005, y + 0.046, z0 + off + 0.012, STEEL); else solidBox(gb, x0 + off - 0.012, y + 0.026, z0 - 0.005, x0 + off + 0.012, y + 0.046, z1 + 0.005, STEEL); } }
@@ -7199,6 +7209,8 @@ const R3 = (function () {
     }
     if (!n) return; trackMesh = new THREE.Mesh(gb.build(), new THREE.MeshLambertMaterial({ vertexColors: true })); trackMesh.receiveShadow = true; scene.add(trackMesh);
   }
+  // altura do trilho: em cima da água vira ponte
+  const railY = i => city.terrain[i] === T.WATER ? 0.24 : tileY(i);
   const trains = []; let trainMeshes = null;
   function buildTrainMeshes() {
     const mk = fn => { const gb = new GeoBuilder(); fn(gb); return gb.build(); }, WHITE = [1, 1, 1], DARK = [0.14, 0.14, 0.16], GLASS = [0.2, 0.28, 0.38], LIGHT = [1, 0.95, 0.72];
@@ -7214,7 +7226,7 @@ const R3 = (function () {
   function trainRoute(ln) {
     const B = ln.stops.map(q => city.inb(q.x, q.z) ? city.bmap.get(city.bld[city.idx(q.x, q.z)]) : null).filter(b => b && b.kind === 'trainst' && !(b.cons > 0)); if (B.length < 2) return null;
     const order = B.length > 2 ? [...B, B[0]] : [B[0], B[1], B[0]], P = [], stops = [];
-    const wp = i => ({ x: i % W - HW + 0.5, z: ((i / W) | 0) - HH + 0.5, y: tileY(i) + 0.05 });
+    const wp = i => ({ x: i % W - HW + 0.5, z: ((i / W) | 0) - HH + 0.5, y: railY(i) + 0.05 });
     for (let k = 0; k + 1 < order.length; k++) { const p = city.stationRailPath(order[k], order[k + 1]); if (!p) return null; if (!P.length) stops.push(0); for (const i of p) { const q = wp(i); const l = P[P.length - 1]; if (l && Math.abs(l.x - q.x) + Math.abs(l.z - q.z) < 0.01) continue; P.push(q); } stops.push(P.length - 1); }
     const cum = [0]; for (let k = 1; k < P.length; k++) cum.push(cum[k - 1] + Math.hypot(P[k].x - P[k - 1].x, P[k].z - P[k - 1].z));
     const total = cum[cum.length - 1]; if (total < 1) return null;
@@ -7329,6 +7341,47 @@ const R3 = (function () {
     for (const [w, d, cx, cz] of [[8.12, 0.12, 4, 0], [8.12, 0.12, 4, 8], [0.12, 8.12, 0, 4], [0.12, 8.12, 8, 4]]) { const o = new THREE.Mesh(new THREE.BoxGeometry(w, 0.03, d), m); o.position.set(x0 + cx - HW, 0.4, z0 + cz - HH); o.renderOrder = 999; hoodMark.add(o); }
     scene.add(hoodMark);
   }
+  // marcadores dos pontos e estações (com a ferramenta de linha ou o painel Linhas aberto): cor da linha, ⚠ sem linha, número na linha em montagem
+  let stopMarks = [], stopSpec = null; const markTexCache = new Map();
+  function markTex(icon, label, bg, ring, ring2) {
+    const key = [icon, label, bg, ring, ring2].join('|'); if (markTexCache.has(key)) return markTexCache.get(key);
+    const cv = document.createElement('canvas'); cv.width = cv.height = 128; const g = cv.getContext('2d');
+    g.beginPath(); g.arc(64, 60, 50, 0, Math.PI * 2); g.fillStyle = ring; g.fill();
+    if (ring2) { g.beginPath(); g.moveTo(64, 60); g.arc(64, 60, 50, -Math.PI / 2, Math.PI / 2); g.closePath(); g.fillStyle = ring2; g.fill(); }
+    g.beginPath(); g.arc(64, 60, 38, 0, Math.PI * 2); g.fillStyle = bg; g.fill();
+    g.beginPath(); g.moveTo(52, 104); g.lineTo(76, 104); g.lineTo(64, 124); g.closePath(); g.fillStyle = ring; g.fill();
+    g.font = '42px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(icon, 64, 62);
+    if (label) { g.beginPath(); g.arc(100, 22, 21, 0, Math.PI * 2); g.fillStyle = label === '!' ? '#ff7a1a' : '#1f6feb'; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke(); g.fillStyle = '#fff'; g.font = 'bold 26px sans-serif'; g.fillText(label, 100, 23); }
+    const t = new THREE.CanvasTexture(cv); markTexCache.set(key, t); return t;
+  }
+  function stopsLinked(mode, a, b) {
+    if (mode === 'metro') return true;
+    if (mode === 'train') return !!city.stationRailPath(a, b);
+    const ra = roadIdxOf(a), rb = roadIdxOf(b); return ra >= 0 && rb >= 0 && !!carPath(ra, rb);
+  }
+  function setStopMarks(spec) {
+    for (const m of stopMarks) scene.remove(m); stopMarks = []; stopSpec = spec || null; if (!spec || !city) return 0;
+    const fam = { bus: ['bus'], metro: ['metro'], train: ['trainst'], all: ['bus', 'metro', 'trainst'] }[spec.mode] || ['bus'];
+    const modeOf = k => k === 'metro' ? ['metro'] : k === 'trainst' ? ['train'] : ['bus', 'tram', undefined];
+    const draft = spec.draft || [];
+    for (const b of city.buildings) {
+      if (!fam.includes(b.kind)) continue;
+      const ls = (city.lines || []).filter(l => modeOf(b.kind).includes(l.mode) && l.stops.some(q => q.x === b.x && q.z === b.z));
+      const di = draft.findIndex(q => q.x === b.x && q.z === b.z), ed = spec.edit ? ls.find(l => l.id === spec.edit) : null;
+      const icon = b.kind === 'metro' ? '🚇' : b.kind === 'trainst' ? '🚉' : '🚏';
+      let label = '', ring = '#ff7a1a', ring2 = null, bg = '#fff7ee';
+      if (di >= 0) { label = String(di + 1); ring = '#1f6feb'; bg = '#e8f0ff'; }
+      else if (ed) { label = String(ed.stops.findIndex(q => q.x === b.x && q.z === b.z) + 1); ring = ed.color; bg = '#ffffff'; }
+      else if (ls.length) { ring = ls[0].color; ring2 = ls[1] ? ls[1].color : null; bg = '#ffffff'; label = ls.length > 2 ? String(ls.length) : ''; }
+      else label = '!';
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: markTex(icon, label, bg, ring, ring2), depthTest: false, transparent: true }));
+      const S = b.size || 1, i = city.idx(b.x, b.z), me = bmeta.get(b.id);
+      sp.position.set(b.x - HW + S / 2, tileY(i) + Math.max(0.5, (me && me.top) || 0.4) + 0.45, b.z - HH + S / 2); sp.renderOrder = 999; sp.userData.base = sp.position.y;
+      scene.add(sp); stopMarks.push(sp);
+    }
+    return stopMarks.length;
+  }
+  function updateStopMarks() { if (!stopMarks.length) return; const k = Math.max(0.55, Math.min(2.6, (cam.dist || 20) / 18)); for (const m of stopMarks) { m.scale.set(0.75 * k, 0.75 * k, 1); m.center.set(0.5, 0.05); } }
   function updateReqPins(dt) {
     reqT += dt; const list = city.requests || [], keep = new Set();
     for (const q of list) {
@@ -8153,7 +8206,7 @@ const R3 = (function () {
     updateFestive(Math.min(dtReal || 0, 0.1));   // decoração e ambulantes seguem o relógio real (aparecem mesmo com o jogo pausado)
     dynBatch.begin(); if (pixelMode) updateCamVectors(); updateAgents(dt); dynBatch.end(); updateSmoke(dt);
     while (city.completedQueue.length) { const it = city.completedQueue.shift(); const meta = city.bmap.get(city.bld[city.idx(it.x, it.z)]); burst(it.x - HW + it.size / 2, city.height[city.idx(it.x, it.z)] * TH + 0.4, it.z - HH + it.size / 2, 14); }
-    updateSparks(dtReal); updateMarkers(nowS); updateWeather(dtReal, nowS);
+    updateSparks(dtReal); updateMarkers(nowS); updateStopMarks(); updateWeather(dtReal, nowS);
     for (const [, g] of turbines) g.userData.rotor.rotation.z += dt * 2.2;
     cursorMesh.material.opacity = 0.35 + 0.12 * Math.sin(performance.now() / 180);
     perfTick(dtReal);
@@ -8166,7 +8219,7 @@ const R3 = (function () {
 
   return { init, resize, setCity, setStyle, setShadows, setQuality, frame, pickTile, pickBuilding, toScreen, setCursor, setRect, setOverlay, pan, rotate, zoom, centerOn, getCam, setCam,
     setMode, canStartAt, setInput, addLook, getSpeedKmh, getPlayerTile, takeTravel, capture, getMode: () => mode,
-    setGhost, setCoverage, setTiles, setRain, getRain: () => weather.rain, agentCounts: () => ({ vehicles: agents.length, people: peds.length }), triBreak: () => { const m = {}; scene.traverse(o => { if (!o.isMesh || !o.visible) return; const g = o.geometry; const t = (g.index ? g.index.count : (g.attributes.position ? g.attributes.position.count : 0)) / 3 * (o.isInstancedMesh ? o.count : 1); const k = (o.name || o.userData.kind || (o.isInstancedMesh ? 'inst' + (g.index ? g.index.count : g.attributes.position.count) + 'x' + o.count : 'mesh' + (g.index ? g.index.count : g.attributes.position.count))) + (o.castShadow ? '*' : ''); m[k] = (m[k] || 0) + Math.round(t); }); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 15); }, perfInfo: () => ({ lvl: perfLvl, mode: qMode, pr: renderer.getPixelRatio(), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, shadowEvery }), setPerfLevel: l => { perfLvl = l; applyPerf(); }, firstAgent: t => { const a = agents.find(q => q.type === t && q.px !== undefined); return a ? { x: a.px + HW, z: a.pz + HH } : null; }, trainDbg: () => trainMeshes ? [trainMeshes.lb.count, trainMeshes.lb.instanceColor ? Array.from(trainMeshes.lb.instanceColor.array.slice(0, 6)) : null, trainMeshes.lb.material.vertexColors] : null, trainInfo: () => trains.map(t => ({ line: t.lineId, d: +t.d.toFixed(1), total: +t.rt.total.toFixed(1), wait: +t.wait.toFixed(1) })), agentTypes: () => { const o = {}; for (const a of agents) o[a.type] = (o[a.type] || 0) + 1; return o; }, rideEv: () => Object.assign({ try: rideTry.metro }, rideEv), metroLineOf: (a, b) => { const r = metroLineOf(a, b); return r === false ? false : r ? r.name : null; }, debugZoom: v => { minDist = v; }, carSpots: () => agents.filter(a => a.px !== undefined).map(a => [a.px, a.pz, a.spec]), debugPark: n => { const L = refreshLists(-99); lists = null; for (const pk of L.parks) for (let k = 0; k < (n || 4); k++) { const c = newPed([pk.r, pk.r], 'park', null, pk.b, L.res[0] || null); if (k % 2 && pk.b.kind === 'playground') { c.kid = true; c.size = 0.65; } c.state = 'act'; c.lx = pk.b.x - HW + 0.2 + Math.random() * 0.6; c.lz = pk.b.z - HH + 0.2 + Math.random() * 0.6; c.act = pickActivity(c, pk.b); peds.push(c); } return L.parks.map(p => [p.b.kind, p.b.x, p.b.z]).concat(L.stadiums.map(p => ['stadium', p.b.x, p.b.z])); }, trafficStats: () => { let st = 0, mv = 0, blk = 0; for (const a of agents) { if (a.state === 'wait' || a.state === 'parked') continue; if ((a.v || 0) < 0.05) { st++; if ((a.block || 0) > 2) blk++; } else mv++; } const acts = {}; for (const c of peds) { const k = c.state === 'act' ? c.act.kind : c.state; acts[k] = (acts[k] || 0) + 1; } for (const a of agents) if (a.pass && a.pass.length) acts.onbus = (acts.onbus || 0) + a.pass.length; let ov = 0; const live = agents.filter(a => a.px !== undefined && a.state !== 'arrive' && a.state !== 'curb' && !(a.fadeIn < 0.9)); acts.curb = agents.filter(a => a.state === 'curb').length; acts.cits = citStats(); { const e = entryIdx(), ty = {}; let fromE = 0; for (const a of agents) { const k = a.type + ':' + a.state; ty[k] = (ty[k] || 0) + 1; if (a.state === 'go' && a.path[0] === e) fromE++; } acts.types = ty; acts.fromEntry = fromE; } acts.signals = signals.length; acts.pedHold = peds.filter(c => c.holdT > 0).length; acts.pedCross = peds.filter(c => c.crossK > 0).length; for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) { const a = live[i], o = live[j], dx = o.px - a.px, dz = o.pz - a.pz, hx = Math.sin(a.rotY), hz = Math.cos(a.rotY), al = Math.abs(dx * hx + dz * hz), sd = Math.abs(dx * hz - dz * hx); if (al < (vLen(a) + vLen(o)) / 2 * 0.8 && sd < 0.14) { ov++; (acts.pairs = acts.pairs || []).push([a, o].map(q => `${q.type}/${q.state}/s${q.seg}of${q.path.length}/t${q.t.toFixed(2)}/v${(q.v || 0).toFixed(2)}/g${q.ghost > 0 ? 1 : 0}/f${q.force > 0 ? 1 : 0}/blk${(q.blockAll || 0).toFixed(0)}/L${q.lane}/r${city.road[q.path[q.seg]]}/${q.path[q.seg]}>${q.path[q.seg + 1]}`).join('  |  ')); } } acts.overlaps = ov; acts.why = {}; for (const a of agents) if ((a.v || 0) < 0.05 && a.state !== 'wait' && a.state !== 'parked') acts.why[a.why || '?'] = (acts.why[a.why || '?'] || 0) + 1; acts.ghosts = agents.filter(a => a.ghost > 0).length; acts.lanes = [agents.filter(a => a.lane === 0).length, agents.filter(a => a.lane === 1).length]; const L = lists || {}; acts.withRide = peds.filter(c => c.ride).length; acts.buses = agents.filter(a => a.spec === 'bus').length; acts.stops = (L.busStops || []).length; acts.metros = (L.metros || []).length; acts.long = peds.filter(c => c.path.length > rideMin).length; return { cars: agents.length, moving: mv, stopped: st, blocked: blk, peds: peds.length, acts }; }, poseTest: (side, ped) => { const L = refreshLists(-99); lists = null; let best = null; for (let k = 0; k < 40 && L.res.length > 1; k++) { const p = bfsPath(rnd(L.res).r, rnd(L.jobs.length ? L.jobs : L.res).r); if (!p || p.length < 4) continue; let turns = 0; for (let q = 2; q < p.length; q++) if (p[q] - p[q - 1] !== p[q - 1] - p[q - 2]) turns++; if (!best || turns > best.turns) best = { p, turns }; } if (!best) return null; const c = { path: best.p, seg: 0, t: 0, speed: 1, state: 'go' }; let last = null, maxStep = 0, maxRot = 0, n = 0, minStep = 9; for (;;) { const q = agentPose(c, side, 0.01, !ped); if (q === 'end' || !q || n++ > 20000) break; if (last) { minStep = Math.min(minStep, Math.hypot(q.x - last.x, q.z - last.z)); maxStep = Math.max(maxStep, Math.hypot(q.x - last.x, q.z - last.z)); let dr = Math.abs(q.rot - last.rot); if (dr > Math.PI) dr = 2 * Math.PI - dr; maxRot = Math.max(maxRot, dr); } last = q; } return { turns: best.turns, len: best.p.length, minStep: +minStep.toFixed(4), maxStep: +maxStep.toFixed(4), maxRotDeg: +(maxRot * 57.3).toFixed(1) }; }, debugStep: (dt, n, rm) => { if (rm) rideMin = rm; for (let k = 0; k < n; k++) updateAgents(dt); }, debugPath: (p, n) => { for (let k = 0; k < (n || 3); k++) { const a = addAgent(k % 3 === 2 ? 'truck' : 'car', k % 2 ? p.slice().reverse() : p); if (a) { a.seg = 1 + k; a.t = 0.3; a.fadeIn = 1; } const c = newPed(k % 2 ? p : p.slice().reverse(), 'visit', null, null, null); c.seg = 1 + k; c.t = 0.6; peds.push(c); } updateAgents(0.001); return agents.length + '/' + peds.length; }, hubStep: (dt, n) => { for (let i = 0; i < n; i++) updateHubs(dt, i * dt); return [...hubs.values()].map(h => ({ k: h.kind, phase: h.phase, s: h.s && +h.s.toFixed(1), L: h.L && +h.L.toFixed(1), off: h.off, n: h.pts && h.pts.length, cruise: h.cruise, x: h.x, z: h.z, ox: h.ox, oz: h.oz, wd: h.x !== undefined && city.terrain[Math.floor(h.z + HH) * W + Math.floor(h.x + HW)], wo: h.ox !== undefined && city.terrain[Math.floor(h.oz + HH) * W + Math.floor(h.ox + HW)], TW: Sim.T.WATER })); }, pickCit, citInfo, followCit, citStats, sigSpots: () => signals.map(g => [g.x, g.z]), fireworks, pedSpots: () => peds.filter(c => c.px !== undefined).map(c => [c.px, c.pz]), debugBike: (p, n) => { for (let k = 0; k < n; k++) { const c = newPed(k % 2 ? p.slice().reverse() : p, 'visit', null, null, null); c.bike = new THREE.Color(rnd(BIKES)); c.speed *= 2.6; c.lat = 0.465; c.seg = k % (p.length - 2); c.t = 0.5; peds.push(c); } return peds.length; }, heliSpots: () => helis.map(h => [+h.x.toFixed(2), +h.y.toFixed(2), +h.z.toFixed(2), h.phase]), heliPads: () => { const o = []; for (const [, m] of bmeta) if (m && m.pads) o.push(...m.pads); return o; }, debugHeli: (n, adv) => { for (let k = 0; k < (n || 1); k++) updateHelis(0.016, true); for (let k = 0; k < (adv || 0); k++) updateHelis(0.05); return helis.map(h => [+h.x.toFixed(1), +h.y.toFixed(2), +h.z.toFixed(1), h.phase, h.pad.kind]); }, festInfo: () => ({ carts: [...carts.values()].map(c => [+c.g.position.x.toFixed(2), +c.g.position.z.toFixed(2), c.open]), lights: xmasPts.length, xmas: xmasOn }), citDebug: () => { const o = { log: citLog, n: cits.length, purp: {}, like: {}, at: {} }; for (const c of cits) { o.like[c.like] = (o.like[c.like] || 0) + 1; o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] = (o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] || 0) + 1; } o.tod = +tod.toFixed(2); o.day = dayN; return o; }, setHoodMark, setRoutes, showLines, lineStats, stopStats, busInfo: () => agents.filter(a => a.spec === 'bus').map(a => ({ line: a.lineId || 0, li: a.li, pass: (a.pass || []).length, st: a.state })), debugCarPath: (a, b) => { const p = carPath(a, b); return p ? p.map(t => [t % W, (t / W) | 0]) : null; }, whyDump: () => { const o = {}; for (const a of agents) { if ((a.v || 0) >= 0.05 || (a.state !== 'go' && a.state !== 'return')) continue; const B = a.path[a.seg + 1], k = (a.why || '-') + (B !== undefined && isSignal(B) ? '@sig' + sigState(B, a.path[a.seg]) : '') + ':q' + (a.qd || 0); o[k] = (o[k] || 0) + 1; } return o; }, sigDump: () => [...sigCtl.values()].map(c => ({ q: (sigClu.get(c.key) || { groups: [] }).groups.map(g => g.map(k => { const l = laneMap.get(c.arms[2 * k] * N + c.arms[2 * k + 1]); return l ? l.length : 0; }).join('+')).join(' | '), k: c.key, ph: c.ph, cur: c.cur, el: +(sigT - c.t0).toFixed(1), gap: +(c.gapT || 0).toFixed(1), n: (sigClu.get(c.key) || {}).groups ? sigClu.get(c.key).groups.length : -1, cars: c.cars, pw: +(sigT - (pedWant.get(c.key) || -99)).toFixed(1) })), bikeSpots: () => peds.filter(c => c.bike && c.px !== undefined).map(c => [c.px, c.pz, c.state]),
+    setGhost, setCoverage, setTiles, setRain, getRain: () => weather.rain, agentCounts: () => ({ vehicles: agents.length, people: peds.length }), triBreak: () => { const m = {}; scene.traverse(o => { if (!o.isMesh || !o.visible) return; const g = o.geometry; const t = (g.index ? g.index.count : (g.attributes.position ? g.attributes.position.count : 0)) / 3 * (o.isInstancedMesh ? o.count : 1); const k = (o.name || o.userData.kind || (o.isInstancedMesh ? 'inst' + (g.index ? g.index.count : g.attributes.position.count) + 'x' + o.count : 'mesh' + (g.index ? g.index.count : g.attributes.position.count))) + (o.castShadow ? '*' : ''); m[k] = (m[k] || 0) + Math.round(t); }); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 15); }, perfInfo: () => ({ lvl: perfLvl, mode: qMode, pr: renderer.getPixelRatio(), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, shadowEvery }), setPerfLevel: l => { perfLvl = l; applyPerf(); }, firstAgent: t => { const a = agents.find(q => q.type === t && q.px !== undefined); return a ? { x: a.px + HW, z: a.pz + HH } : null; }, trainDbg: () => trainMeshes ? [trainMeshes.lb.count, trainMeshes.lb.instanceColor ? Array.from(trainMeshes.lb.instanceColor.array.slice(0, 6)) : null, trainMeshes.lb.material.vertexColors] : null, trainInfo: () => trains.map(t => ({ line: t.lineId, d: +t.d.toFixed(1), total: +t.rt.total.toFixed(1), wait: +t.wait.toFixed(1) })), agentTypes: () => { const o = {}; for (const a of agents) o[a.type] = (o[a.type] || 0) + 1; return o; }, rideEv: () => Object.assign({ try: rideTry.metro }, rideEv), metroLineOf: (a, b) => { const r = metroLineOf(a, b); return r === false ? false : r ? r.name : null; }, debugZoom: v => { minDist = v; }, carSpots: () => agents.filter(a => a.px !== undefined).map(a => [a.px, a.pz, a.spec]), debugPark: n => { const L = refreshLists(-99); lists = null; for (const pk of L.parks) for (let k = 0; k < (n || 4); k++) { const c = newPed([pk.r, pk.r], 'park', null, pk.b, L.res[0] || null); if (k % 2 && pk.b.kind === 'playground') { c.kid = true; c.size = 0.65; } c.state = 'act'; c.lx = pk.b.x - HW + 0.2 + Math.random() * 0.6; c.lz = pk.b.z - HH + 0.2 + Math.random() * 0.6; c.act = pickActivity(c, pk.b); peds.push(c); } return L.parks.map(p => [p.b.kind, p.b.x, p.b.z]).concat(L.stadiums.map(p => ['stadium', p.b.x, p.b.z])); }, trafficStats: () => { let st = 0, mv = 0, blk = 0; for (const a of agents) { if (a.state === 'wait' || a.state === 'parked') continue; if ((a.v || 0) < 0.05) { st++; if ((a.block || 0) > 2) blk++; } else mv++; } const acts = {}; for (const c of peds) { const k = c.state === 'act' ? c.act.kind : c.state; acts[k] = (acts[k] || 0) + 1; } for (const a of agents) if (a.pass && a.pass.length) acts.onbus = (acts.onbus || 0) + a.pass.length; let ov = 0; const live = agents.filter(a => a.px !== undefined && a.state !== 'arrive' && a.state !== 'curb' && !(a.fadeIn < 0.9)); acts.curb = agents.filter(a => a.state === 'curb').length; acts.cits = citStats(); { const e = entryIdx(), ty = {}; let fromE = 0; for (const a of agents) { const k = a.type + ':' + a.state; ty[k] = (ty[k] || 0) + 1; if (a.state === 'go' && a.path[0] === e) fromE++; } acts.types = ty; acts.fromEntry = fromE; } acts.signals = signals.length; acts.pedHold = peds.filter(c => c.holdT > 0).length; acts.pedCross = peds.filter(c => c.crossK > 0).length; for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) { const a = live[i], o = live[j], dx = o.px - a.px, dz = o.pz - a.pz, hx = Math.sin(a.rotY), hz = Math.cos(a.rotY), al = Math.abs(dx * hx + dz * hz), sd = Math.abs(dx * hz - dz * hx); if (al < (vLen(a) + vLen(o)) / 2 * 0.8 && sd < 0.14) { ov++; (acts.pairs = acts.pairs || []).push([a, o].map(q => `${q.type}/${q.state}/s${q.seg}of${q.path.length}/t${q.t.toFixed(2)}/v${(q.v || 0).toFixed(2)}/g${q.ghost > 0 ? 1 : 0}/f${q.force > 0 ? 1 : 0}/blk${(q.blockAll || 0).toFixed(0)}/L${q.lane}/r${city.road[q.path[q.seg]]}/${q.path[q.seg]}>${q.path[q.seg + 1]}`).join('  |  ')); } } acts.overlaps = ov; acts.why = {}; for (const a of agents) if ((a.v || 0) < 0.05 && a.state !== 'wait' && a.state !== 'parked') acts.why[a.why || '?'] = (acts.why[a.why || '?'] || 0) + 1; acts.ghosts = agents.filter(a => a.ghost > 0).length; acts.lanes = [agents.filter(a => a.lane === 0).length, agents.filter(a => a.lane === 1).length]; const L = lists || {}; acts.withRide = peds.filter(c => c.ride).length; acts.buses = agents.filter(a => a.spec === 'bus').length; acts.stops = (L.busStops || []).length; acts.metros = (L.metros || []).length; acts.long = peds.filter(c => c.path.length > rideMin).length; return { cars: agents.length, moving: mv, stopped: st, blocked: blk, peds: peds.length, acts }; }, poseTest: (side, ped) => { const L = refreshLists(-99); lists = null; let best = null; for (let k = 0; k < 40 && L.res.length > 1; k++) { const p = bfsPath(rnd(L.res).r, rnd(L.jobs.length ? L.jobs : L.res).r); if (!p || p.length < 4) continue; let turns = 0; for (let q = 2; q < p.length; q++) if (p[q] - p[q - 1] !== p[q - 1] - p[q - 2]) turns++; if (!best || turns > best.turns) best = { p, turns }; } if (!best) return null; const c = { path: best.p, seg: 0, t: 0, speed: 1, state: 'go' }; let last = null, maxStep = 0, maxRot = 0, n = 0, minStep = 9; for (;;) { const q = agentPose(c, side, 0.01, !ped); if (q === 'end' || !q || n++ > 20000) break; if (last) { minStep = Math.min(minStep, Math.hypot(q.x - last.x, q.z - last.z)); maxStep = Math.max(maxStep, Math.hypot(q.x - last.x, q.z - last.z)); let dr = Math.abs(q.rot - last.rot); if (dr > Math.PI) dr = 2 * Math.PI - dr; maxRot = Math.max(maxRot, dr); } last = q; } return { turns: best.turns, len: best.p.length, minStep: +minStep.toFixed(4), maxStep: +maxStep.toFixed(4), maxRotDeg: +(maxRot * 57.3).toFixed(1) }; }, debugStep: (dt, n, rm) => { if (rm) rideMin = rm; for (let k = 0; k < n; k++) updateAgents(dt); }, debugPath: (p, n) => { for (let k = 0; k < (n || 3); k++) { const a = addAgent(k % 3 === 2 ? 'truck' : 'car', k % 2 ? p.slice().reverse() : p); if (a) { a.seg = 1 + k; a.t = 0.3; a.fadeIn = 1; } const c = newPed(k % 2 ? p : p.slice().reverse(), 'visit', null, null, null); c.seg = 1 + k; c.t = 0.6; peds.push(c); } updateAgents(0.001); return agents.length + '/' + peds.length; }, hubStep: (dt, n) => { for (let i = 0; i < n; i++) updateHubs(dt, i * dt); return [...hubs.values()].map(h => ({ k: h.kind, phase: h.phase, s: h.s && +h.s.toFixed(1), L: h.L && +h.L.toFixed(1), off: h.off, n: h.pts && h.pts.length, cruise: h.cruise, x: h.x, z: h.z, ox: h.ox, oz: h.oz, wd: h.x !== undefined && city.terrain[Math.floor(h.z + HH) * W + Math.floor(h.x + HW)], wo: h.ox !== undefined && city.terrain[Math.floor(h.oz + HH) * W + Math.floor(h.ox + HW)], TW: Sim.T.WATER })); }, pickCit, citInfo, followCit, citStats, sigSpots: () => signals.map(g => [g.x, g.z]), fireworks, pedSpots: () => peds.filter(c => c.px !== undefined).map(c => [c.px, c.pz]), debugBike: (p, n) => { for (let k = 0; k < n; k++) { const c = newPed(k % 2 ? p.slice().reverse() : p, 'visit', null, null, null); c.bike = new THREE.Color(rnd(BIKES)); c.speed *= 2.6; c.lat = 0.465; c.seg = k % (p.length - 2); c.t = 0.5; peds.push(c); } return peds.length; }, heliSpots: () => helis.map(h => [+h.x.toFixed(2), +h.y.toFixed(2), +h.z.toFixed(2), h.phase]), heliPads: () => { const o = []; for (const [, m] of bmeta) if (m && m.pads) o.push(...m.pads); return o; }, debugHeli: (n, adv) => { for (let k = 0; k < (n || 1); k++) updateHelis(0.016, true); for (let k = 0; k < (adv || 0); k++) updateHelis(0.05); return helis.map(h => [+h.x.toFixed(1), +h.y.toFixed(2), +h.z.toFixed(1), h.phase, h.pad.kind]); }, festInfo: () => ({ carts: [...carts.values()].map(c => [+c.g.position.x.toFixed(2), +c.g.position.z.toFixed(2), c.open]), lights: xmasPts.length, xmas: xmasOn }), citDebug: () => { const o = { log: citLog, n: cits.length, purp: {}, like: {}, at: {} }; for (const c of cits) { o.like[c.like] = (o.like[c.like] || 0) + 1; o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] = (o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] || 0) + 1; } o.tod = +tod.toFixed(2); o.day = dayN; return o; }, setHoodMark, setRoutes, showLines, setStopMarks, stopsLinked, lineStats, stopStats, busInfo: () => agents.filter(a => a.spec === 'bus').map(a => ({ line: a.lineId || 0, li: a.li, pass: (a.pass || []).length, st: a.state })), debugCarPath: (a, b) => { const p = carPath(a, b); return p ? p.map(t => [t % W, (t / W) | 0]) : null; }, whyDump: () => { const o = {}; for (const a of agents) { if ((a.v || 0) >= 0.05 || (a.state !== 'go' && a.state !== 'return')) continue; const B = a.path[a.seg + 1], k = (a.why || '-') + (B !== undefined && isSignal(B) ? '@sig' + sigState(B, a.path[a.seg]) : '') + ':q' + (a.qd || 0); o[k] = (o[k] || 0) + 1; } return o; }, sigDump: () => [...sigCtl.values()].map(c => ({ q: (sigClu.get(c.key) || { groups: [] }).groups.map(g => g.map(k => { const l = laneMap.get(c.arms[2 * k] * N + c.arms[2 * k + 1]); return l ? l.length : 0; }).join('+')).join(' | '), k: c.key, ph: c.ph, cur: c.cur, el: +(sigT - c.t0).toFixed(1), gap: +(c.gapT || 0).toFixed(1), n: (sigClu.get(c.key) || {}).groups ? sigClu.get(c.key).groups.length : -1, cars: c.cars, pw: +(sigT - (pedWant.get(c.key) || -99)).toFixed(1) })), bikeSpots: () => peds.filter(c => c.bike && c.px !== undefined).map(c => [c.px, c.pz, c.state]),
     trafDiag: reset => { const o = { n: 0, stuck: 0, why: {}, kinds: {}, ctx: {}, ev: Object.assign({}, tEv), sigAdj: 0 };
       for (let i = 0; i < N; i++) if (isSignal(i)) { const x = i % W; for (const j of [i + 1, i + W]) if (j < N && (j !== i + 1 || x < W - 1) && isSignal(j) && city.roadConn(i, j)) o.sigAdj++; }
       for (const a of agents) { if (a.state !== 'go' && a.state !== 'return') continue; o.n++; if ((a.v || 0) >= 0.05 || (a.blockAll || 0) < 6) continue; o.stuck++;
@@ -8364,7 +8417,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":74,"date":"2026-11-30","notes":["Mais leve no celular: na qualidade Automática (Menu → Opções) o jogo mede a fluidez a cada 3 segundos e, se o aparelho estiver sofrendo, baixa aos poucos a resolução, atualiza as sombras com menos frequência e põe um pouco menos de carros e pedestres; quando sobra fôlego, volta a subir.","Com o jogo pausado e a câmera parada, a tela é redesenhada pela metade (gasta menos bateria).","⏸ Pausa automática nas emergências: incêndio sem bombeiros por perto, enchente ou incêndio grande param o jogo sozinho, com um aviso pequeno no topo. 📍 Ver leva até o lugar e ▶ Continuar volta na mesma velocidade. Não quer? Toque em “não pausar mais” ou desligue no Menu.","🏘️ Zonear a rua inteira com um toque: com Casas, Lojas, Indústria ou outra zona escolhida, toque numa rua. Os lotes livres dos dois lados (até 2 quadras de fundo) aparecem marcados com o preço; toque de novo na rua para zonear. A rua é seguida até onde termina ou vira esquina, atravessando cruzamentos. Zonas que já existem não são trocadas."]};
+  const APP_VERSION = {"v":75,"date":"2026-11-30","notes":["Pontos e estações à vista: com a ferramenta de linha (ônibus, VLT, metrô, trem) ou o painel Linhas aberto, cada ponto ganha um marcador grande na cor da sua linha; laranja com ! = sem linha; azul numerado = a linha que você está montando.","Painel Linhas mostra quantos pontos e estações existem de cada tipo, quantos estão sem linha e um 📍 Ir para achar cada um.","✨ Linha sugerida: no painel Linhas, o jogo monta uma linha de ônibus, metrô ou trem com os pontos que ainda estão sem linha (só liga os que têm rua ou trilho entre si). Ajuste e toque no ponto 1 para criar.","🪦 Cemitérios encostados viram um cemitério maior: sem muro entre eles, uma capela só e +15% de vagas por vizinho.","🌉 Ponte de trem: o trilho agora atravessa a água ($150 a quadra), com tabuleiro de concreto e pilares.","Mais leve no celular: na qualidade Automática (Menu → Opções) o jogo mede a fluidez a cada 3 segundos e, se o aparelho estiver sofrendo, baixa aos poucos a resolução, atualiza as sombras com menos frequência e põe um pouco menos de carros e pedestres; quando sobra fôlego, volta a subir."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -8494,7 +8547,7 @@ const Snd = (function () {
     avenue: { ic: '🛤️', lb: 'Avenida', cost: 25, hint: 'Avenida: 3× mais capacidade de trânsito ($25 por quadra, $120 sobre a água). Desenhe por cima de ruas para alargar.' },
     busline: { ic: '🚏', lb: 'Linha de ônibus', cost: 500, hint: 'Toque nos pontos de ônibus na ordem do trajeto e, para fechar, de novo no primeiro ($500 a linha, mais manutenção por ônibus). Os ônibus fazem o circuito em ordem. Toque em Linhas no ponto de ônibus para ver e ajustar.' },
     tramline: { ic: '🚋', lb: 'Linha de VLT', cost: 2000, hint: 'VLT (bonde moderno): toque nos pontos de ônibus na ordem e de novo no primeiro para fechar ($2000). Os trilhos aparecem na rua e o VLT leva o dobro de gente do ônibus, embarcando mais rápido.' },
-    rail: { ic: '🛤️', lb: 'Trilho', cost: 30, hint: 'Desenhe os trilhos como uma rua (toque no começo e no fim). Podem cruzar ruas (passagem de nível), mas não a água nem a rodovia. Encoste o trilho na Estação de trem.' },
+    rail: { ic: '🛤️', lb: 'Trilho', cost: 30, hint: 'Desenhe os trilhos como uma rua (toque no começo e no fim). Podem cruzar ruas (passagem de nível) e a água (vira ponte, $150 a quadra), mas não a rodovia. Encoste o trilho na Estação de trem.' },
     trainline: { ic: '🚆', lb: 'Linha de trem', cost: 4000, hint: 'Toque nas estações de trem na ordem e de novo na primeira para fechar ($4000). As estações precisam estar ligadas por trilhos. Trem leva gente longe e rápido; trilho até a borda do mapa traz turistas e cargas de fora.' },
     metroline: { ic: '🚇', lb: 'Linha de metrô', cost: 3000, hint: 'Toque nas estações de metrô na ordem e, para fechar, de novo na primeira ($3000 a linha, mais manutenção por trem). Com linhas, o metrô só leva gente entre estações da mesma linha; mais trens = menos espera.' },
     oneway: { ic: '⬆️', lb: 'Mão única', cost: 5, hint: 'Toque no começo do trecho e depois no fim: os carros só andam nesse sentido ($5 por quadra). Cruzamentos ficam de fora. Repita no mesmo trecho e sentido para voltar a mão dupla.' },
@@ -8629,6 +8682,38 @@ const Snd = (function () {
     closePanel(); selectCat(d.cat || 'services'); setTool(b.kind); state.moving = { id: b.id, kind: b.kind }; state.rot = b.rot || 0;
     toast(`📦 Toque no novo lugar para ${d.name.toLowerCase()} e confirme (${fmt(state.city.moveFee(b))}). A área atendida aparece antes. ✕ cancela.`, 'info', 5000);
   }
+  // monta uma linha sugerida: começa pelos pontos sem linha, vai sempre ao mais perto que esteja ligado (rua/trilho), até 8 pontos
+  function suggestLine(mode) {
+    const c = state.city, kind = mode === 'metro' ? 'metro' : mode === 'train' ? 'trainst' : 'bus', fm = mode === 'metro' ? (l => l.mode === 'metro') : mode === 'train' ? (l => l.mode === 'train') : (l => !l.mode || l.mode === 'bus' || l.mode === 'tram');
+    const all = c.buildings.filter(b => b.kind === kind && !(b.cons > 0)); if (all.length < 2) return null;
+    const inLine = b => (c.lines || []).some(l => fm(l) && l.stops.some(q => q.x === b.x && q.z === b.z));
+    const free = all.filter(b => !inLine(b)), pool = free.length >= 2 ? free.concat(all.filter(inLine)) : all;
+    const cx = pool.reduce((a, b) => a + b.x, 0) / pool.length, cz = pool.reduce((a, b) => a + b.z, 0) / pool.length;
+    let cur = (free.length ? free : pool).slice().sort((a, b) => Math.hypot(b.x - cx, b.z - cz) - Math.hypot(a.x - cx, a.z - cz))[0];
+    const route = [cur], used = new Set([cur.id]), MAX = mode === 'train' ? 6 : 8;
+    while (route.length < MAX) {
+      const cand = pool.filter(b => !used.has(b.id)).map(b => ({ b, d: Math.abs(b.x - cur.x) + Math.abs(b.z - cur.z) - (inLine(b) ? 0 : 6) })).sort((a, b) => a.d - b.d);
+      let nx = null; for (const q of cand.slice(0, 6)) if (R3.stopsLinked(mode, cur, q.b)) { nx = q.b; break; }
+      if (!nx) break; route.push(nx); used.add(nx.id); cur = nx;
+    }
+    if (route.length < 2) return null;
+    return route.map(b => ({ x: b.x, z: b.z }));
+  }
+  function useSuggestion(mode) {
+    const tool = mode === 'metro' ? 'metroline' : mode === 'train' ? 'trainline' : 'busline';
+    const sg = suggestLine(mode); if (!sg) { toast(mode === 'metro' ? 'Precisa de pelo menos 2 estações de metrô.' : mode === 'train' ? 'Precisa de 2 estações de trem ligadas por trilho.' : 'Precisa de pelo menos 2 pontos de ônibus ligados por rua.', 'warn'); return; }
+    closePanel(); selectCat('services'); setTool(tool); state.lineDraft = sg; R3.showLines(true, sg, mode === 'metro' ? 'metro' : mode === 'train' ? 'train' : 'bus'); syncStopMarks();
+    const mid = sg[Math.floor(sg.length / 2)]; const cm = R3.getCam(); R3.centerOn(mid.x, mid.z); R3.setCam({ dist: Math.max(cm.dist || 20, 22) });
+    toast(`✨ Sugestão com ${sg.length} pontos (números azuis). Para criar, toque no ponto 1. Para ajustar: toque no último para tirar ou em outro para incluir no fim.`, 'info', 7000);
+  }
+  // marcadores dos pontos/estações enquanto uma ferramenta de linha (ou o painel Linhas) está aberta
+  const LINE_MODE = { busline: 'bus', tramline: 'bus', metroline: 'metro', trainline: 'train' };
+  function syncStopMarks() {
+    const m = LINE_MODE[state.tool];
+    if (m) R3.setStopMarks({ mode: m, draft: state.lineDraft || [], edit: state.lineEdit || null });
+    else if (state.panel === 'lines') R3.setStopMarks({ mode: 'all' });
+    else R3.setStopMarks(null);
+  }
   function idleCover() { const d = DEFS[state.tool]; if (d && d.radius && !state.explore) R3.setCoverage({ kind: state.tool, x: -999, z: -999 }); else R3.setCoverage(null); }
   // casas que hoje estão sem este serviço e passariam a ter, se o prédio ficar aqui
   function newlyServed(kind, x, z) {
@@ -8650,6 +8735,7 @@ const Snd = (function () {
     if (!state.coverFromPanel) idleCover();
     if (id !== 'hand' && state.panel === 'info') closePanel();
     if (!sameTool) showHint(toolHint(id), id === 'hand');
+    setTimeout(syncStopMarks, 0);
     if (id === 'busline' || id === 'metroline' || id === 'tramline' || id === 'trainline') { if (!sameTool) state.lineEdit = null; state.lineDraft = []; R3.showLines(true, [], id === 'metroline' ? 'metro' : id === 'trainline' ? 'train' : 'bus'); } else if (state.lineDraft) { state.lineDraft = null; state.lineEdit = null; if (state.panel !== 'lines') R3.showLines(false); }
   }
 
@@ -8773,10 +8859,10 @@ const Snd = (function () {
       if (!c.isOwned(t.x, t.z)) { blocked++; reason = reason || 'Compre este terreno primeiro (categoria Terreno).'; continue; }
       if (tool === 'rail') {
         if (c.rail[i]) continue;
-        if (c.terrain[i] === T.WATER) { blocked++; reason = reason || 'Trilho não passa na água (ainda).'; continue; }
+        if (c.terrain[i] === T.WATER && c.road[i]) { blocked++; reason = reason || 'Aqui já tem ponte de rua.'; continue; }
         if (c.road[i] === 3) { blocked++; reason = reason || 'O trilho não cruza a rodovia.'; continue; }
         if (c.bld[i] >= 0) { blocked++; reason = reason || 'Demolir o prédio primeiro.'; continue; }
-        cost += 30; count++;
+        cost += c.terrain[i] === T.WATER ? 150 : 30; count++;
       } else if (isLineTool(tool)) {
         if (c.road[i] === type) continue;
         if (c.road[i] === 3) { blocked++; reason = reason || 'A rodovia é do estado: ligue suas ruas nela.'; continue; }
@@ -8907,14 +8993,14 @@ const Snd = (function () {
       const train = tool === 'trainline', metro = tool === 'metroline' || train, kd = train ? 'trainst' : metro ? 'metro' : 'bus', b = c.bmap.get(c.bld[c.idx(x, z)]), mode = train ? 'train' : metro ? 'metro' : tool === 'tramline' ? 'tram' : 'bus';
       if (!b || b.kind !== kd) { toast(train ? 'Toque numa estação de trem (construa em Serviços e ligue com trilhos).' : metro ? 'Toque numa estação de metrô (construa as estações antes, em Serviços).' : 'Toque num ponto de ônibus (construa os pontos antes, em Serviços).', 'warn'); return; }
       const ed = state.lineEdit && (c.lines || []).find(l => l.id === state.lineEdit);
-      if (ed) { const r = c.lineToggleStop(ed.id, b.x, b.z); if (!r.ok) { toast(r.reason, 'warn'); return; } sfx(r.removed ? 'demolish' : 'click'); state.dbDirty = true; R3.showLines(true, [], mode); toast(`${ed.name}: ${r.removed ? 'ponto tirado' : 'ponto incluído'} (${r.n} no total). Troque de ferramenta para terminar.`, 'info', 2500); return; }
+      if (ed) { const r = c.lineToggleStop(ed.id, b.x, b.z); if (!r.ok) { toast(r.reason, 'warn'); return; } sfx(r.removed ? 'demolish' : 'click'); state.dbDirty = true; R3.showLines(true, [], mode); syncStopMarks(); toast(`${ed.name}: ${r.removed ? 'ponto tirado' : 'ponto incluído'} (${r.n} no total). Troque de ferramenta para terminar.`, 'info', 2500); return; }
       const dr = state.lineDraft || (state.lineDraft = []);
       if (dr.length >= 2 && dr[0].x === b.x && dr[0].z === b.z) {
         const r = c.addLine(dr, mode); if (!r.ok) { toast(r.reason, 'warn'); return; }
-        sfx('build'); state.lineDraft = []; state.dbDirty = true; R3.showLines(true, [], mode); toast(train ? `Linha de trem inaugurada com ${dr.length} estações.` : metro ? `Linha de metrô criada com ${dr.length} estações.` : mode === 'tram' ? `VLT criado com ${dr.length} paradas.` : `Linha criada com ${dr.length} pontos. Os ônibus já vão começar a rodar.`, 'info', 4000); return;
+        sfx('build'); state.lineDraft = []; state.dbDirty = true; R3.showLines(true, [], mode); syncStopMarks(); toast(train ? `Linha de trem inaugurada com ${dr.length} estações.` : metro ? `Linha de metrô criada com ${dr.length} estações.` : mode === 'tram' ? `VLT criado com ${dr.length} paradas.` : `Linha criada com ${dr.length} pontos. Os ônibus já vão começar a rodar.`, 'info', 4000); return;
       }
-      if (dr.length && dr[dr.length - 1].x === b.x && dr[dr.length - 1].z === b.z) { dr.pop(); R3.showLines(true, dr, mode); toast('Ponto desfeito.', 'info', 1500); return; }
-      dr.push({ x: b.x, z: b.z }); sfx('click'); R3.showLines(true, dr, mode);
+      if (dr.length && dr[dr.length - 1].x === b.x && dr[dr.length - 1].z === b.z) { dr.pop(); R3.showLines(true, dr, mode); syncStopMarks(); toast('Ponto desfeito.', 'info', 1500); return; }
+      dr.push({ x: b.x, z: b.z }); sfx('click'); R3.showLines(true, dr, mode); syncStopMarks();
       toast(dr.length === 1 ? 'Primeiro ponto. Agora toque nos próximos, na ordem.' : `${dr.length} pontos. Toque no primeiro de novo para fechar a linha.`, 'info', 2500); return;
     }
     if (tool === 'rbt') { const r = c.toggleRbt(x, z); if (!r.ok) toast(r.reason, 'warn'); else { sfx(r.on ? 'build' : 'demolish'); toast(r.on ? 'Rotatória pronta: o semáforo saiu daqui.' : 'Rotatória removida.', 'info', 2500); state.dbDirty = true; } return; }
@@ -9277,7 +9363,7 @@ const Snd = (function () {
   function togglePanel(name, arg) { if (state.panel === name && !arg) closePanel(); else openPanel(name, arg); }
   function openPanel(name, arg) {
     if (state.coverFromPanel) { state.coverFromPanel = false; if (!state.pending) R3.setCoverage(null); }
-    state.panel = name; state.panelArg = arg || null; if (name !== 'hood' && R3.setHoodMark) R3.setHoodMark(null);
+    state.panel = name; state.panelArg = arg || null; if (name !== 'hood' && R3.setHoodMark) R3.setHoodMark(null); setTimeout(syncStopMarks, 0);
     const panel = $('#panel'); panel.hidden = false; $('#hint').hidden = true;
     document.querySelectorAll('#cats [data-panel]').forEach(b => b.classList.toggle('on', b.dataset.panel === name));
     if (name === 'news') { state.unread = 0; updateNewsBadge(); }
@@ -9287,6 +9373,7 @@ const Snd = (function () {
   function closePanel() {
     const wasLines = state.panel === 'lines';
     state.panel = null; $('#panel').hidden = true; if (R3.setHoodMark) R3.setHoodMark(null); if (wasLines && !['busline', 'metroline', 'tramline', 'trainline'].includes(state.tool)) R3.showLines(false);
+    setTimeout(syncStopMarks, 0);
     document.querySelectorAll('#cats [data-panel]').forEach(b => b.classList.remove('on'));
     if (state.coverFromPanel) { state.coverFromPanel = false; if (!state.pending) R3.setCoverage(null); }
   }
@@ -9323,6 +9410,10 @@ const Snd = (function () {
   function renderLines() {
     const c = state.city, ls = c.lines || [], parts = [];
     R3.showLines(true, state.lineDraft || []);
+    { const fam = [['bus', '🚏 Pontos de ônibus', l => !l.mode || l.mode === 'bus' || l.mode === 'tram'], ['metro', '🚇 Estações de metrô', l => l.mode === 'metro'], ['trainst', '🚉 Estações de trem', l => l.mode === 'train']];
+      const rows = fam.map(([k, n, f]) => { const all = c.buildings.filter(b => b.kind === k); if (!all.length) return ''; const free = all.filter(b => !ls.some(l => f(l) && l.stops.some(q => q.x === b.x && q.z === b.z)));
+        return `<div class="row"><span>${n}</span><b>${all.length}${free.length ? ` · <span class="warn">${free.length} sem linha</span> <button class="btn small ghost" data-free="${k}">📍 Ir</button>` : ' · todos em linha ✔'}</b></div>`; }).join('');
+      if (rows) parts.push('<h4>Pontos e estações</h4>' + rows + '<p class="sub">No mapa, cada ponto mostra a cor da sua linha; o laranja com ! está sem linha.</p><h4>Linhas</h4>'); }
     parts.push('<p class="sub">Cada linha passa pelos pontos na ordem marcada e volta ao primeiro. Mais veículos = menos espera (e mais custo). Em Editar, toque num ponto da linha para tirar ou num novo para incluir.</p>');
     if (!ls.length) parts.push('<p class="sub">Nenhuma linha ainda. Sem linhas, os ônibus rodam entre pontos aleatórios e o metrô liga qualquer estação.</p>');
     for (const l of ls) {
@@ -9330,9 +9421,13 @@ const Snd = (function () {
       const info = st ? `<div class="row"><span>Passageiros</span><b>${st.perMin}/min · ${st.pass} a bordo</b></div>` + (m ? '' : `<div class="row"><span>Espera no ponto</span><b>${st.wait === null ? '—' : st.wait + ' s'} · ${st.waiting} esperando</b></div>`) + (!m && st.wait !== null && st.wait > 25 ? '<p class="sub">⚠️ Espera alta: ponha mais ônibus nesta linha.</p>' : '') + (!m && st.veh === 0 && l.buses ? '<p class="sub">Nenhum ônibus rodando: confira se os pontos estão ligados por rua.</p>' : '') : '';
       parts.push(`<div class="mission"><div class="row"><span><b style="color:${l.color}">●</b> <b>${esc(l.name)}</b> · ${l.stops.length} ${m ? 'estações' : 'pontos'}</span><span><button class="btn small ghost" data-edit="${l.id}">Editar</button> <button class="btn small danger" data-del="${l.id}">Apagar</button></span></div>${info}<div class="row"><span>${trn ? 'Composições' : m ? 'Trens' : tr ? 'Bondes' : 'Ônibus'}</span><b><button class="btn small ghost" data-bus="${l.id}" data-d="-1">−</button> ${l.buses} <button class="btn small ghost" data-bus="${l.id}" data-d="1">+</button></b></div></div>`);
     }
-    parts.push('<div class="actions" style="flex-wrap:wrap"><button class="btn" data-new>🚏 Nova linha de ônibus</button><button class="btn ghost" data-newt>🚋 Nova linha de VLT</button><button class="btn ghost" data-newm>🚇 Nova linha de metrô</button><button class="btn ghost" data-newr>🚆 Nova linha de trem</button></div>');
+    parts.push('<div class="actions" style="flex-wrap:wrap"><button class="btn" data-new>🚏 Nova linha de ônibus</button><button class="btn ghost" data-newt>🚋 Nova linha de VLT</button><button class="btn ghost" data-newm>🚇 Nova linha de metrô</button><button class="btn ghost" data-newr>🚆 Nova linha de trem</button></div><h4>✨ Linha sugerida</h4><p class="sub">O jogo monta uma linha com os pontos que ainda não têm linha (ligados por rua ou trilho). Você ajusta e confirma.</p><div class="actions" style="flex-wrap:wrap"><button class="btn small" data-sug="bus">🚏 Ônibus</button><button class="btn small" data-sug="metro">🚇 Metrô</button><button class="btn small" data-sug="train">🚆 Trem</button></div>');
     return { title: '🚌 Linhas de transporte', html: parts.join(''), after: body => {
       body.querySelector('[data-new]').addEventListener('click', () => { closePanel(); selectCat('services'); setTool('busline'); });
+      body.querySelectorAll('[data-sug]').forEach(el => el.addEventListener('click', () => useSuggestion(el.dataset.sug)));
+      body.querySelectorAll('[data-free]').forEach(el => el.addEventListener('click', () => { const k = el.dataset.free, f = k === 'metro' ? (l => l.mode === 'metro') : k === 'trainst' ? (l => l.mode === 'train') : (l => !l.mode || l.mode === 'bus' || l.mode === 'tram');
+        const free = c.buildings.filter(b => b.kind === k && !ls.some(l => f(l) && l.stops.some(q => q.x === b.x && q.z === b.z))); if (!free.length) return;
+        state.freeIdx = ((state.freeIdx || 0) + 1) % free.length; const b = free[state.freeIdx]; const cm = R3.getCam(); R3.centerOn(b.x, b.z); R3.setCam({ dist: Math.min(cm.dist || 20, 14) }); sfx('click'); }));
       body.querySelector('[data-newr]').addEventListener('click', () => { closePanel(); selectCat('services'); setTool('trainline'); });
       body.querySelector('[data-newt]').addEventListener('click', () => { closePanel(); selectCat('services'); setTool('tramline'); });
       body.querySelector('[data-newm]').addEventListener('click', () => { closePanel(); selectCat('services'); setTool('metroline'); });
@@ -9434,7 +9529,7 @@ const Snd = (function () {
         parts.push(`<div class="row"><span>Manutenção</span><b>${fmt(Math.round(d.upkeep * (bo ? bo.up : 1)))}/mês</b></div>`);
         if (d.power) parts.push(`<div class="row"><span>Energia gerada</span><b>${Math.round(d.power * (bo ? bo.out : 1))} unidades</b></div><div class="row"><span>Cidade usa</span><b>${c.stats.powerUse} / ${c.stats.powerSupply}</b></div>`);
         if (d.water) parts.push(`<div class="row"><span>Água fornecida</span><b>${Math.round(d.water * (bo ? bo.out : 1))} unidades</b></div><div class="row"><span>Cidade usa</span><b>${c.stats.waterUse} / ${c.stats.waterSupply}</b></div>`);
-        if (b.kind === 'cemetery') { const u = (c.graveUse || {})[b.id] || 0, G = DEFS.cemetery.graves; parts.push(`<div class="row"><span>Vagas ocupadas</span><b>${u} / ${G}</b></div>${bar(u / G, u / G > 0.9 ? 'var(--bad)' : 'var(--info)')}<div class="row"><span>Idosos na cidade</span><b>${Math.round((c.stats.elderly || 0.1) * 100)}% · vivem ${c.stats.lifeExp || 68} anos</b></div><p class="sub">Hospital perto das casas faz os moradores viverem mais.</p>`); }
+        if (b.kind === 'cemetery') { const u = (c.graveUse || {})[b.id] || 0, G = c.graveCap(b); parts.push(`<div class="row"><span>Vagas ocupadas</span><b>${u} / ${G}</b></div>${bar(u / G, u / G > 0.9 ? 'var(--bad)' : 'var(--info)')}<div class="row"><span>Idosos na cidade</span><b>${Math.round((c.stats.elderly || 0.1) * 100)}% · vivem ${c.stats.lifeExp || 68} anos</b></div><p class="sub">Hospital perto das casas faz os moradores viverem mais.</p>`); }
         if (b.kind === 'bus' && R3.stopStats) { const ss = R3.stopStats(b.x, b.z); if (ss) parts.push(`<div class="row"><span>Esperando agora</span><b>${ss.waiting} pessoa(s)</b></div><div class="row"><span>Espera média</span><b>${ss.wait === null ? '—' : ss.wait + ' s'}${ss.gaveUp ? ` · ${ss.gaveUp} desistiram` : ''}</b></div>`); }
         if (b.kind === 'bus' || b.kind === 'metro' || b.kind === 'trainst') parts.push(`<div class="row"><span>${b.kind === 'trainst' ? 'Linhas de trem' : b.kind === 'metro' ? 'Linhas de metrô' : 'Linhas de ônibus'}</span><b>${(c.lines || []).filter(l => l.stops.some(q => q.x === b.x && q.z === b.z)).map(l => `<span style="color:${l.color}">●</span> ${esc(l.name)}`).join(' ') || 'nenhuma'} <button class="btn small ghost" data-lines>Linhas ›</button></b></div>`);
         if (d.radius) { parts.push(`<div class="row"><span>Alcance</span><b>${Math.round(d.radius * (bo ? bo.R : 1) * 10) / 10} quadras</b></div><p class="sub">A área atendida está colorida no mapa enquanto este painel estiver aberto.</p>`); R3.setCoverage({ kind: b.kind, x: b.x, z: b.z }); state.coverFromPanel = true; }
