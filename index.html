@@ -2177,6 +2177,14 @@ const Sim = (function () {
     event(text, kind, x, z, pri, halt) {
       const e = { text, kind: kind || 'info', x, z, y: this.year, m: this.month, pri: pri || 'notice' };
       if (halt) e.halt = true;
+      // notícia repetida (mesmo texto, só números/lugar diferentes) no último ano: junta na anterior
+      const key = String(text).replace(/[\d.,$]+/g, '#').replace(/\(#, #\)/g, '');
+      const now = this.year * 12 + this.month;
+      for (let k = this.log.length - 1; k >= Math.max(0, this.log.length - 20); k--) {
+        const o = this.log[k]; if (now - (o.y * 12 + o.m) > 12) break;
+        if (o.key === key && !halt) { o.n = (o.n || 1) + 1; o.y = e.y; o.m = e.m; o.text = text; if (x !== undefined) { o.x = x; o.z = z; } this.log.splice(k, 1); this.log.push(o); e.dup = true; this.events.push(e); return; }
+      }
+      e.key = key;
       this.events.push(e); this.log.push(e); if (this.log.length > 80) this.log.shift();
     }
 
@@ -8791,7 +8799,7 @@ const Snd = (function () {
     const c = state.city; if (!c.events.length) return;
     const now = performance.now(); let shown = false, halt = null;
     for (const e of c.events) {
-      if (e.pri !== 'log' && (e.kind !== 'info' || /^(🎯|🏆|🎉|🔓|📣|🙌)/.test(e.text))) state.unread++;   // o contador do jornal só conta o que importa
+      if (!e.dup && e.pri !== 'log' && (e.kind !== 'info' || /^(🎯|🏆|🎉|🔓|📣|🙌)/.test(e.text))) state.unread++;   // o contador do jornal só conta o que importa
       if (e.text.startsWith('🎯')) sfx('mission'); else if (e.text.startsWith('🏆')) sfx('achievement');
       else if (e.pri === 'urgent') sfx(e.text.includes('a caminho') ? 'siren' : 'fire');
       if (e.halt && !halt && canHalt(now)) { halt = e; continue; }
@@ -10071,7 +10079,7 @@ const Snd = (function () {
   function renderNews() {
     const c = state.city; const items = c.log.slice().reverse();
     const html = items.length
-      ? '<p class="sub">Tudo o que aconteceu na cidade, do mais recente para o mais antigo.</p><ul class="news">' + items.map((e, i) => `<li class="${esc(e.kind || 'info')}"><small>${MONTHS[((e.m || 1) - 1 + 12) % 12]} · ano ${e.y || 1}</small><span>${esc(e.text)}</span>${(e.x !== undefined && e.x !== null) ? `<button class="btn small ghost" type="button" data-go="${items.length - 1 - i}">Ver</button>` : ''}</li>`).join('') + '</ul>'
+      ? '<p class="sub">Tudo o que aconteceu na cidade, do mais recente para o mais antigo.</p><ul class="news">' + items.map((e, i) => `<li class="${esc(e.kind || 'info')}"><small>${MONTHS[((e.m || 1) - 1 + 12) % 12]} · ano ${e.y || 1}</small><span>${esc(e.text)}${e.n > 1 ? ` <b class="sub">(${e.n}× no último ano)</b>` : ''}</span>${(e.x !== undefined && e.x !== null) ? `<button class="btn small ghost" type="button" data-go="${items.length - 1 - i}">Ver</button>` : ''}</li>`).join('') + '</ul>'
       : '<p class="sub">Nada aconteceu ainda. As notícias da cidade ficam guardadas aqui, sem atrapalhar a tela.</p>';
     return {
       title: 'Notícias', html, after: body => body.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => {
