@@ -603,6 +603,30 @@ const Sim = (function () {
     { id: 'play', txt: 'quer um parquinho para as crianças', kinds: ['playground'], r: 6, tool: 'playground', cat: 'leisure', min: 300 },
   ];
   // verba por área de serviço (50% a 150%): mais verba = alcance e efeito maiores, e manutenção maior
+  // melhorias dos serviços (compradas uma vez; deixam o serviço melhor e a manutenção ~10% mais cara por nível)
+  const UPGRADES = {
+    police: { ic: '👮', name: 'Polícia', kinds: ['police'], tiers: [
+      { ic: '🚓', name: 'Frota maior', cost: 6000, unlock: 1500, desc: 'Mais viaturas: a delegacia alcança 20% mais longe.' },
+      { ic: '🔦', name: 'Rondas frequentes', cost: 12000, unlock: 3000, desc: 'Viaturas rodando dia e noite: criminalidade 20% menor.' },
+      { ic: '🚁', name: 'Helicóptero policial', cost: 25000, unlock: 6000, desc: 'Vigia do alto: alcance 45% maior. O helicóptero sobrevoa a cidade.' }] },
+    fire: { ic: '🚒', name: 'Bombeiros', kinds: ['fire'], tiers: [
+      { ic: '🚒', name: 'Caminhões novos', cost: 6000, unlock: 1500, desc: 'Chegam antes: alcance 20% maior e incêndios apagados mais rápido.' },
+      { ic: '🧯', name: 'Brigada de prevenção', cost: 12000, unlock: 3000, desc: 'Vistoria nos prédios: 30% menos incêndios.' },
+      { ic: '🚁', name: 'Helicóptero dos bombeiros', cost: 25000, unlock: 6000, desc: 'Combate do alto: alcance 45% maior e o fogo quase não se espalha.' }] },
+    health: { ic: '🏥', name: 'Saúde', kinds: ['hospital'], tiers: [
+      { ic: '🚑', name: 'Ambulâncias', cost: 6000, unlock: 1500, desc: 'Mais ambulâncias: o hospital alcança 20% mais longe.' },
+      { ic: '🩺', name: 'Atendimento 24h', cost: 12000, unlock: 3000, desc: 'Plantão o tempo todo: +3 de felicidade nas casas atendidas e vida mais longa.' },
+      { ic: '🚁', name: 'Helicóptero-ambulância', cost: 25000, unlock: 6000, desc: 'Resgate aéreo: alcance 45% maior.' }] },
+  };
+  // grandes obras da cidade: pagas de uma vez, levam alguns meses e valem para a cidade toda
+  const WORKS = {
+    led: { ic: '💡', name: 'Iluminação LED', cost: 12000, upkeep: 60, months: 8, unlock: 1500, desc: 'Ruas mais claras e econômicas: 15% menos energia e 10% menos crime.' },
+    paving: { ic: '🛣️', name: 'Recapeamento e sinalização', cost: 15000, upkeep: 80, months: 10, unlock: 2000, desc: 'Asfalto novo: carros 12% mais rápidos e menos barulho de trânsito.' },
+    sanitation: { ic: '🚰', name: 'Saneamento completo', cost: 20000, upkeep: 100, months: 12, unlock: 3000, desc: 'Esgoto tratado em todo canto: 20% menos água, +2 de felicidade e mais saúde.' },
+    greenway: { ic: '🌳', name: 'Corredor verde', cost: 25000, upkeep: 120, months: 12, unlock: 4000, desc: 'Árvores ao longo das avenidas: poluição 25% menor em toda a cidade.' },
+    cityhall: { ic: '🏛️', name: 'Nova prefeitura', cost: 35000, upkeep: 150, months: 18, unlock: 5000, desc: 'Gestão moderna: +3 de felicidade e 5% a mais de impostos arrecadados.' },
+    fiber: { ic: '🌐', name: 'Cidade digital', cost: 40000, upkeep: 200, months: 18, unlock: 8000, desc: 'Fibra e wi-fi público: mais procura por escritórios e comércio.' },
+  };
   const BUDGET_AREAS = {
     saude: { ic: '🏥', name: 'Saúde', kinds: ['hospital'] },
     educacao: { ic: '🎓', name: 'Educação', kinds: ['school', 'university'] },
@@ -1309,7 +1333,7 @@ const Sim = (function () {
         const g = groups.get(b.id); if (g) { if (done.has(g)) continue; done.add(g); }
         const bo = g ? comboBonus(g.n) : null, core = bo ? bo.core : 0.6;
         const bf = d.cov ? this.budgetOf(b.kind) : 1;
-        const cx = g ? g.cx : b.x + b.size / 2, cz = g ? g.cz : b.z + b.size / 2, R = d.radius * (bo ? bo.R : 1) * (0.7 + 0.3 * bf);
+        const cx = g ? g.cx : b.x + b.size / 2, cz = g ? g.cz : b.z + b.size / 2, R = d.radius * (bo ? bo.R : 1) * (0.7 + 0.3 * bf) * this.upgRad(b.kind);
         const map = d.cov ? this.cov[d.cov] : (d.power ? this.powerCov : d.water ? this.waterCov : null);
         if (!map) continue;
         const w = Math.min(1, (d.covW || 1) * (bo ? bo.w : 1) * (0.6 + 0.4 * Math.min(bf, 1.25)));
@@ -1352,10 +1376,10 @@ const Sim = (function () {
           if (d && d.pollution) emit(b.x + b.size / 2, b.z + b.size / 2, d.pollution, d.pollRadius);
         }
       }
-      for (let i = 0; i < N; i++) if (this.road[i] && this.traffic[i] > 1) p[i] += 0.12 * Math.min(1, this.traffic[i] - 1);
-      let sum = 0, cnt2 = 0;
+      for (let i = 0; i < N; i++) if (this.road[i] && this.traffic[i] > 1) p[i] += (this.workDone('paving') ? 0.07 : 0.12) * Math.min(1, this.traffic[i] - 1);
+      let sum = 0, cnt2 = 0; const gw = this.workDone('greenway');
       for (let i = 0; i < N; i++) {
-        let v = p[i] - this.cov.park[i] * 0.3 - (this.terrain[i] === T.FOREST ? 0.12 : 0);
+        let v = p[i] * (gw ? 0.75 : 1) - this.cov.park[i] * 0.3 - (this.terrain[i] === T.FOREST ? 0.12 : 0);
         v = clamp(v, 0, 1); p[i] = v;
         if (this.terrain[i] !== T.WATER) { sum += v; cnt2++; }
       }
@@ -1386,22 +1410,22 @@ const Sim = (function () {
         if (d && d.power) pSupply += Math.round(d.power * out);
         if (d && d.water) wSupply += Math.round(d.water * out);
       }
-      let pUsed = 0, wUsed = 0, pNeed = 0, wNeed = 0, unpowered = 0, unwatered = 0;
+      let pUsed = 0, wUsed = 0, pNeed = 0, wNeed = 0, unpowered = 0, unwatered = 0; const eF = this.workDone('led') ? 0.85 : 1, wF = this.workDone('sanitation') ? 0.8 : 1;
       for (const b of this.buildings) {
         const zs = ZSTAT[b.kind];
         if (!zs) { b.powered = true; b.watered = true; continue; }
         const i = this.idx(b.x, b.z);
         const pc = b.abandoned || b.cons > 0 ? 0 : zs.power[b.level - 1], wc = b.abandoned || b.cons > 0 ? 0 : zs.water[b.level - 1];
-        pNeed += pc; wNeed += wc;
+        pNeed += pc * eF; wNeed += wc * wF;
         if (!this.powerCov[i]) b.powered = false;
-        else { pUsed += pc; b.powered = pUsed <= pSupply; }
+        else { pUsed += pc * eF; b.powered = pUsed <= pSupply; }
         if (!this.waterCov[i]) b.watered = false;
-        else { wUsed += wc; b.watered = wUsed <= wSupply; }
+        else { wUsed += wc * wF; b.watered = wUsed <= wSupply; }
         if (!b.powered) unpowered++;
         if (!b.watered) unwatered++;
       }
       const s = this.stats;
-      s.powerUse = pNeed; s.powerSupply = pSupply; s.waterUse = wNeed; s.waterSupply = wSupply;
+      s.powerUse = Math.round(pNeed); s.powerSupply = pSupply; s.waterUse = Math.round(wNeed); s.waterSupply = wSupply;
       s.powerShort = pNeed > pSupply; s.waterShort = wNeed > wSupply;
       s.unpowered = unpowered; s.unwatered = unwatered;
     }
@@ -1480,6 +1504,9 @@ const Sim = (function () {
         if (s.pop >= 500 && this.isUnlocked('school') && cv('school') < 0.05) add('Sem escola por perto', -7);
         if (s.pop >= 1200 && this.isUnlocked('hospital') && cv('hospital') < 0.05) add('Sem hospital por perto', -7);
         if (this.policies.green) add('Bairros verdes', 4);
+        if (this.workDone('sanitation')) add('Saneamento completo', 2);
+        if (this.workDone('cityhall')) add('Nova prefeitura', 3);
+        if (this.upgLvl('health') >= 2 && cv('hospital') > 0.2) add('Atendimento 24h', 3);
         if (this.policies.culture) add('Agenda cultural', 2);
         if (this.hoodLaw(b, 'verde')) add('Bairro verde', 5);
         if (this.hoodLaw(b, 'noite')) add('Barulho da vida noturna', -3);
@@ -1580,7 +1607,7 @@ const Sim = (function () {
         const zs = ZSTAT[b.kind]; if (!zs) continue;
         b.age++;
         const i = this.idx(b.x, b.z);
-        b.crime = clamp((1 - this.cov.police[i] * (this.money < 0 ? 0.5 : 1)) * (0.2 + 0.2 * b.level) * popF * (this.policies.patrol ? 0.65 : 1), 0, 1);
+        b.crime = clamp((1 - this.cov.police[i] * (this.money < 0 ? 0.5 : 1)) * (0.2 + 0.2 * b.level) * popF * (this.policies.patrol ? 0.65 : 1) * (this.upgLvl('police') >= 2 ? 0.8 : 1) * (this.workDone('led') ? 0.9 : 1), 0, 1);
         this.crimeMap[i] = b.crime;
         const hf = this.happinessFactors(b);
         b.happy = hf.total;
@@ -1660,9 +1687,9 @@ const Sim = (function () {
             const id = byTile[this.idx(nx, nz)]; if (id < 0) continue;
             const nb = this.bmap.get(id); if (!nb || !ZSTAT[nb.kind] || nb.burning || nb.abandoned || nb.cons > 0) continue;
             nb.fireNear = true;
-            if (b.fireMonths >= 2 && Math.random() < 0.03 * (1 - this.cov.fire[this.idx(nb.x, nb.z)])) { nb.burning = true; nb.fireMonths = 0; this.markChunk(nb.x, nb.z); this.dirty.buildings = true; }
+            if (b.fireMonths >= 2 && Math.random() < 0.03 * (1 - this.cov.fire[this.idx(nb.x, nb.z)]) * (this.upgLvl('fire') >= 3 ? 0.2 : 1)) { nb.burning = true; nb.fireMonths = 0; this.markChunk(nb.x, nb.z); this.dirty.buildings = true; }
           }
-          if ((b.truckArrived && Math.random() < 0.95) || (fc >= 0.25 && Math.random() < 0.55 + fc * 0.45)) {
+          if ((b.truckArrived && Math.random() < 0.95) || (fc >= 0.25 && Math.random() < 0.55 + fc * 0.45 + (this.upgLvl('fire') >= 1 ? 0.15 : 0))) {
             b.burning = false; b.fireMonths = 0; b.truckArrived = false; b.occ *= 0.6; this.counters.firesOut++;
             this.markChunk(b.x, b.z); this.dirty.buildings = true;
             this.event('Incêndio controlado pelos bombeiros. 🚒', 'good', b.x, b.z, 'log');
@@ -1673,7 +1700,7 @@ const Sim = (function () {
         } else if (!b.abandoned && b.cons === 0) {
           // incêndios só começam quando os bombeiros já podem ser construídos
           const ramp = clamp((this.maxPop - Math.max(150, DEFS.fire.unlock)) / 300, 0, 1);
-          const risk = ramp * (b.kind === 'I' ? 0.003 : b.kind === 'C' ? 0.0011 : 0.0009) * (1 - fc * 0.9) * (b.level > 1 ? 1.2 : 1) * (this.policies.smoke ? 0.5 : 1);
+          const risk = ramp * (b.kind === 'I' ? 0.003 : b.kind === 'C' ? 0.0011 : 0.0009) * (1 - fc * 0.9) * (b.level > 1 ? 1.2 : 1) * (this.policies.smoke ? 0.5 : 1) * (this.upgLvl('fire') >= 2 ? 0.7 : 1);
           if (Math.random() < risk) {
             b.burning = true; b.fireMonths = 0; this.counters.fires++;
             this.markChunk(b.x, b.z); this.dirty.buildings = true;
@@ -1769,6 +1796,7 @@ const Sim = (function () {
       let O = s.pop < 600 ? -0.3 : 0.05 + (s.pop * 0.12 - oCap) / Math.max(40, oCap) * 0.4 + (edu - 0.35) * 0.5 - (this.taxOf('C') - 9) * 0.05 + (hub.airport ? 0.12 : 0) + ((s.unemp || 0) > 0.05 ? s.unemp * 0.5 : 0);
       if (O > 0) O *= clamp(0.15 + edu * 2, 0.15, 1.2);   // sem gente estudada, quase ninguém abre escritório
       if (oCap > 0) I -= Math.min(0.15, oCap / Math.max(200, s.pop) * 0.3);   // escritórios tiram parte da procura por indústria
+      if (this.workDone('fiber')) { O += 0.15; C += 0.06; }
       this.demand = { R: clamp(R, -1, 1), C: clamp(C, -1, 1), I: clamp(I, -1, 1), O: clamp(O, -1, 1) };
     }
 
@@ -1814,6 +1842,9 @@ const Sim = (function () {
       for (const l of this.loans) { loanPay += l.payment; l.left--; }
       this.loans = this.loans.filter(l => l.left > 0);
       if (loanPay) expBy['Empréstimos'] = loanPay;
+      if (this.workDone('cityhall')) { incBy.R *= 1.05; incBy.C *= 1.05; incBy.I *= 1.05; }
+      if (this.upg) for (const a in UPGRADES) { const l = this.upgLvl(a); if (!l) continue; const u = UPGRADES[a]; let sum = 0; for (const b of this.buildings) if (u.kinds.includes(b.kind)) { const d = DEFS[b.kind]; sum += d.upkeep * this.budgetOf(b.kind); } if (sum) expBy['Melhorias: ' + u.name] = Math.round(sum * 0.1 * l * 1.25); }
+      if (this.works) { let wk = 0; for (const k in this.works) if (this.works[k].done && WORKS[k]) wk += WORKS[k].upkeep; if (wk) expBy['Manutenção das grandes obras'] = wk; }
       const income = incBy.R + incBy.C + incBy.I + incBy.P + incBy.T;
       const expenses = Object.values(expBy).reduce((a, v) => a + v, 0);
       s.incomeBy = { R: Math.round(incBy.R), C: Math.round(incBy.C), I: Math.round(incBy.I), P: Math.round(incBy.P), T: Math.round(incBy.T) };
@@ -1882,7 +1913,7 @@ const Sim = (function () {
       let hS = 0, hN = 0; for (const b of this.buildings) if (b.kind === 'R' && b.occ > 0) { hS += this.cov.hospital[this.idx(b.x, b.z)]; hN++; }
       const hosp = hN ? hS / hN : 0, grow = this.history.length > 1 ? (pop - (this.history[this.history.length - 1].pop || 0)) / Math.max(50, pop) : 0;
       const tgt = clamp(0.08 + this.year * 0.012 - grow * 2, 0.06, 0.32); this.elderly += (tgt - this.elderly) * 0.05;
-      s.elderly = this.elderly; s.lifeExp = Math.round(68 + 14 * hosp); s.hospAvg = hosp;
+      s.elderly = this.elderly; s.lifeExp = Math.round(68 + 14 * hosp + (this.upgLvl('health') >= 2 ? 2 : 0) + (this.workDone('sanitation') ? 2 : 0)); s.hospAvg = hosp;
       const cems = this.buildings.filter(b => b.kind === 'cemetery' && !(b.cons > 0)), capOf = b => this.graveCap(b), cap = cems.reduce((a, b) => a + capOf(b), 0);
       for (const k of Object.keys(this.graveUse)) if (!this.bmap.get(+k)) delete this.graveUse[k];
       let deaths = 0;
@@ -2010,6 +2041,34 @@ const Sim = (function () {
         this.event(`📣 ${hood} ${R.txt}. Prazo: 2 anos. Prêmio: ${'$'} ${prize.toLocaleString('pt-BR')}. Toque para ver onde.`, 'info', h.x, h.z);
       }
     }
+    upgLvl(area) { return (this.upg && this.upg[area]) || 0; }
+    upgAreaOf(kind) { for (const k in UPGRADES) if (UPGRADES[k].kinds.includes(kind)) return k; return null; }
+    upgRad(kind) { const a = this.upgAreaOf(kind); if (!a) return 1; const l = this.upgLvl(a); return l >= 3 ? 1.45 : l >= 1 ? 1.2 : 1; }
+    buyUpgrade(area) {
+      const u = UPGRADES[area]; if (!u) return { ok: false }; const l = this.upgLvl(area), t = u.tiers[l];
+      if (!t) return { ok: false, reason: 'Já está no nível máximo.' };
+      if ((this.stats.pop || 0) < t.unlock) return { ok: false, reason: `Libera com ${t.unlock.toLocaleString('pt-BR')} habitantes.` };
+      if (!this.buildings.some(b => u.kinds.includes(b.kind))) return { ok: false, reason: `Construa ${u.kinds[0] === 'hospital' ? 'um hospital' : u.kinds[0] === 'police' ? 'uma delegacia' : 'um quartel'} primeiro.` };
+      if (this.money < t.cost) return { ok: false, reason: 'Dinheiro insuficiente.' };
+      this.money -= t.cost; if (!this.upg) this.upg = {}; this.upg[area] = l + 1;
+      this.dirty.coverage = true; this.recomputeCoverage();
+      this.event(`${t.ic} ${t.name}: ${t.desc}`, 'good');
+      return { ok: true, tier: t };
+    }
+    workDone(k) { return !!(this.works && this.works[k] && this.works[k].done); }
+    startWork(k) {
+      const w = WORKS[k]; if (!w) return { ok: false }; if (!this.works) this.works = {};
+      if (this.works[k]) return { ok: false, reason: this.works[k].done ? 'Obra já concluída.' : 'Obra já em andamento.' };
+      if ((this.stats.pop || 0) < w.unlock) return { ok: false, reason: `Libera com ${w.unlock.toLocaleString('pt-BR')} habitantes.` };
+      if (this.money < w.cost) return { ok: false, reason: 'Dinheiro insuficiente.' };
+      this.money -= w.cost; this.works[k] = { left: w.months, done: false };
+      this.event(`🏗️ Começou a obra: ${w.name}. Fica pronta em ${w.months} meses.`, 'good');
+      return { ok: true };
+    }
+    worksStep() {
+      if (!this.works) return;
+      for (const k in this.works) { const st = this.works[k], w = WORKS[k]; if (!w || st.done) continue; if (--st.left <= 0) { st.done = true; this.dirty.coverage = true; this.event(`🎉 Obra concluída: ${w.ic} ${w.name}! ${w.desc}`, 'good'); } }
+    }
     budgetOf(kind) { const a = budgetAreaOf(kind); return a && this.budget && this.budget[a] ? this.budget[a] / 100 : 1; }
     setBudget(area, v) { if (!BUDGET_AREAS[area]) return; if (!this.budget) this.budget = {}; this.budget[area] = Math.max(50, Math.min(150, Math.round(v / 10) * 10)); this.dirty.coverage = true; this.recomputeCoverage(); }
     // --- linhas de ônibus desenhadas pelo jogador ---
@@ -2124,7 +2183,7 @@ const Sim = (function () {
       this.fireStep();
       this.disasterStep();
       this.computeStats();
-      this.agingStep();
+      this.agingStep(); this.worksStep();
       { const ro = this.railOutside(); if (ro && !this.flags.railOut) { this.flags.railOut = true; this.event('🚆 A ferrovia chegou à divisa: agora chegam turistas e cargas de outras cidades.', 'good'); } this._railOut = ro; }
       this.computeIssues();
       this.computeDemand();
@@ -2171,7 +2230,7 @@ const Sim = (function () {
         terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), oneway: enc(this.oneway), rbt: enc(this.rbt), sigm: enc(this.sigm), rail: enc(this.rail), flood: enc(this.flood), aging: { e: this.elderly, w: this.deadWait, c: this.deathCarry, g: this.graveUse }, road: enc(this.road), owned: enc(this.owned),
         buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0, b.office ? 1 : 0]),
         milestones: this.milestones.slice(), loans: this.loans.map(l => ({ ...l })), demand: { ...this.demand },
-        flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, missionId: (MISSIONS[this.missionIdx] || {}).id || null, lines: this.lines || [], lineSeq: this.lineSeq || 0, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
+        flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, upg: this.upg || {}, works: this.works || {}, missionId: (MISSIONS[this.missionIdx] || {}).id || null, lines: this.lines || [], lineSeq: this.lineSeq || 0, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
         log: this.log.slice(-40), view: view || null, savedAt: Date.now(),
       };
     }
@@ -2200,7 +2259,7 @@ const Sim = (function () {
       }
       c._groups = null; c._grpDirty = true;     // os conjuntos são recalculados com os prédios já carregados
       c.milestones = data.milestones || []; c.loans = data.loans || []; c.demand = data.demand || c.demand;
-      c.citsSave = Array.isArray(data.cits) ? data.cits : null; c.flags = Object.assign(c.flags, data.flags || {}); c.policies = data.policies || {}; c.hoods = data.hoods && typeof data.hoods === 'object' ? data.hoods : {}; c.budget = data.budget && typeof data.budget === 'object' ? data.budget : {}; c.lines = Array.isArray(data.lines) ? data.lines : []; c.lineSeq = data.lineSeq || c.lines.length; c.requests = Array.isArray(data.requests) ? data.requests : []; c.hoodJoy = Array.isArray(data.hoodJoy) ? data.hoodJoy : []; c.history = data.history || [];
+      c.citsSave = Array.isArray(data.cits) ? data.cits : null; c.flags = Object.assign(c.flags, data.flags || {}); c.policies = data.policies || {}; c.upg = data.upg || {}; c.works = data.works || {}; c.hoods = data.hoods && typeof data.hoods === 'object' ? data.hoods : {}; c.budget = data.budget && typeof data.budget === 'object' ? data.budget : {}; c.lines = Array.isArray(data.lines) ? data.lines : []; c.lineSeq = data.lineSeq || c.lines.length; c.requests = Array.isArray(data.requests) ? data.requests : []; c.hoodJoy = Array.isArray(data.hoodJoy) ? data.hoodJoy : []; c.history = data.history || [];
       c.missionIdx = data.missionIdx || 0;
       { const OLD = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12', 'm13', 'm14', 'm15'], id = data.missionId || OLD[c.missionIdx], k = id ? MISSIONS.findIndex(m => m.id === id) : -1; c.missionIdx = k >= 0 ? k : data.missionId ? c.missionIdx : c.missionIdx >= OLD.length ? MISSIONS.length : c.missionIdx; } c.achievements = data.achievements || []; c.counters = Object.assign(c.counters, data.counters || {});
       c.log = data.log || [];
@@ -2236,7 +2295,7 @@ const Sim = (function () {
     }
   }
 
-  return { BUDGET_AREAS, budgetAreaOf, HOOD_LAWS, HOOD_IND, roadShape, COMBO, comboBonus, maxOf, City, BUSINESS, businessOf, POLICIES, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZSTAT, SERVICE_KINDS, COV_KINDS, ZONE_NAMES, LEVEL_NAMES, TITLES, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, ZK, W, H, N, CHUNK, CX, PARCEL, PX, TH, MONTH_STEPS, mulberry32, hash2, clamp };
+  return { UPGRADES, WORKS, BUDGET_AREAS, budgetAreaOf, HOOD_LAWS, HOOD_IND, roadShape, COMBO, comboBonus, maxOf, City, BUSINESS, businessOf, POLICIES, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZSTAT, SERVICE_KINDS, COV_KINDS, ZONE_NAMES, LEVEL_NAMES, TITLES, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, ZK, W, H, N, CHUNK, CX, PARCEL, PX, TH, MONTH_STEPS, mulberry32, hash2, clamp };
 })();
 
 
@@ -6313,9 +6372,10 @@ const R3 = (function () {
     return TURN.u >= 0;
   }
   function agentPose(c, side, dt, isCar) {
+    const paveK = city.workDone && city.workDone('paving') ? 1.12 : 1;
     const moving = c.state !== 'wait' && c.state !== 'parked' && c.state !== 'curb';
     if (dt > 0 && moving) {
-      let k = dt * c.speed * (isCar ? (c.v === undefined ? 1 : c.v) * (city.traffic[c.path[c.seg]] > 1 ? 0.75 : 1) : (c.slow || 1));
+      let k = dt * c.speed * (isCar ? (c.v === undefined ? 1 : c.v) * (city.traffic[c.path[c.seg]] > 1 ? 0.75 : 1) * paveK : (c.slow || 1));
       // o trecho da curva tem comprimento diferente de uma quadra: ajusta para a velocidade não mudar
       const rh = c.seg < c.path.length - 1 ? ribHalf(c) : null;
       if (rh) { const pc = rh.pc, sq = rh.fwd ? rh.u : 1 - rh.u, hh = sq < 0.5 ? pc.h1 : pc.h2, o = (rh.fwd ? side : -side) * pc.w[RIB_M >> 1]; k *= Math.min(2.5, 0.5 / Math.max(0.05, hh.L - o * hh.dphi)); }
@@ -7425,7 +7485,41 @@ const R3 = (function () {
       if (loco) { M.lb.setMatrixAt(nl, dummy.matrix); M.lb.setColorAt(nl, t.col); M.ld.setMatrixAt(nl, dummy.matrix); nl++; } else { M.wb.setMatrixAt(nw, dummy.matrix); M.wb.setColorAt(nw, t.col); M.wd.setMatrixAt(nw, dummy.matrix); nw++; }
     }
     for (const [m, n] of [[M.lb, nl], [M.ld, nl], [M.wb, nw], [M.wd, nw]]) { m.count = n; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
-    updateCrossings(dt > 0 ? dt : 0.016);
+    updateCrossings(dt > 0 ? dt : 0.016); updateSvcHelis(dt > 0 ? dt : 0);
+  }
+  // helicópteros das melhorias (polícia, bombeiros, saúde) sobrevoando a base
+  const svcHelis = {}; let heliT = 0;
+  function makeSvcHeli(body, stripe) {
+    const g = new THREE.Group(), mb = new THREE.MeshLambertMaterial({ color: body }), ms = new THREE.MeshLambertMaterial({ color: stripe }), dk = new THREE.MeshLambertMaterial({ color: 0x222831 });
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.2), mb); g.add(cab);
+    const gl = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 0.18), new THREE.MeshLambertMaterial({ color: 0x9fd3ff, emissive: 0x335577 })); gl.position.set(0.17, 0.03, 0); g.add(gl);
+    const st = new THREE.Mesh(new THREE.BoxGeometry(0.345, 0.05, 0.205), ms); st.position.y = -0.03; g.add(st);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.05, 0.05), mb); tail.position.set(-0.32, 0.04, 0); g.add(tail);
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.02), ms); fin.position.set(-0.5, 0.09, 0); g.add(fin);
+    for (const z of [-0.08, 0.08]) { const sk = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.02, 0.02), dk); sk.position.set(0, -0.14, z); g.add(sk); }
+    const rot = new THREE.Group(); rot.position.y = 0.14; const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.012, 0.04), dk), b2 = b1.clone(); b2.rotation.y = Math.PI / 2; rot.add(b1, b2); g.add(rot);
+    const tr = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.01, 0.03), dk); tr.position.set(-0.5, 0.09, 0.02); tr.rotation.x = Math.PI / 2; g.add(tr);
+    const bea = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 4), new THREE.MeshBasicMaterial({ color: 0xff3333 })); bea.position.set(-0.05, -0.11, 0); g.add(bea);
+    g.userData = { rot, tr, bea }; g.scale.setScalar(1.4); return g;
+  }
+  const HELI = { police: ['police', 0x1d3f8f, 0xffffff], fire: ['fire', 0xd32f2f, 0xffeb3b], health: ['hospital', 0xffffff, 0xe53935] };
+  function updateSvcHelis(dt) {
+    heliT += dt;
+    for (const area in HELI) {
+      const [kind, cb, cs] = HELI[area]; const on = city.upgLvl && city.upgLvl(area) >= 3;
+      let h = svcHelis[area];
+      if (!on) { if (h) { scene.remove(h.g); delete svcHelis[area]; } continue; }
+      if (!h || !h.base || !city.bmap.has(h.base.id)) {
+        const bases = city.buildings.filter(b => b.kind === kind && b.cons === 0); if (!bases.length) { if (h) { scene.remove(h.g); delete svcHelis[area]; } continue; }
+        if (!h) { h = svcHelis[area] = { g: makeSvcHeli(cb, cs), k: 0, ph: Math.random() * 6 }; scene.add(h.g); }
+        h.base = bases[h.k++ % bases.length]; h.t0 = heliT;
+      }
+      const b = h.base, cx = b.x + b.size / 2 - HW, cz = b.z + b.size / 2 - HH, ang = h.ph + heliT * 0.35, R = 5.5 + Math.sin(heliT * 0.21 + h.ph) * 2;
+      const x = cx + Math.cos(ang) * R, z = cz + Math.sin(ang) * R, y = 4.2 + Math.sin(heliT * 0.5 + h.ph) * 0.3;
+      h.g.position.set(x, y, z); h.g.rotation.set(Math.sin(heliT) * 0.03, -ang - Math.PI, 0.12);
+      h.g.userData.rot.rotation.y += dt * 30; h.g.userData.tr.rotation.z += dt * 40; h.g.userData.bea.visible = (heliT * 2 % 1) < 0.5;
+      if (heliT - h.t0 > 40) h.base = null;    // de tempos em tempos troca de base
+    }
   }
   let railMesh = null, railSig = '';
   function syncRails() {
@@ -8755,7 +8849,7 @@ const Snd = (function () {
       b.innerHTML = `<span class="ic">${c.ic}</span><span class="lb">${esc(c.lb)}</span>`;
       b.addEventListener('click', () => selectCat(c.id)); box.appendChild(b);
     }
-    for (const p of [['missions', '🎯', 'Metas'], ['maps', '🗺️', 'Mapas'], ['style', '🎨', 'Estilo'], ['budget', '📊', 'Orçamento']]) {
+    for (const p of [['missions', '🎯', 'Metas'], ['maps', '🗺️', 'Mapas'], ['style', '🎨', 'Estilo'], ['budget', '📊', 'Orçamento'], ['invest', '🏗️', 'Obras']]) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'cat'; b.dataset.panel = p[0];
       b.innerHTML = `<span class="ic">${p[1]}</span><span class="lb">${esc(p[2])}</span>`;
       b.addEventListener('click', () => togglePanel(p[0])); box.appendChild(b);
@@ -9549,7 +9643,7 @@ const Snd = (function () {
   }
   function renderPanel() {
     const body = $('#panel-body'), title = $('#panel-title');
-    const map = { todo: renderTodo, lines: renderLines, hood: renderHood, cit: renderCit, info: renderInfo, budget: renderBudget, maps: renderMaps, style: renderStyle, menu: renderMenu, missions: renderMissions, news: renderNews };
+    const map = { todo: renderTodo, lines: renderLines, hood: renderHood, cit: renderCit, info: renderInfo, budget: renderBudget, invest: renderInvest, maps: renderMaps, style: renderStyle, menu: renderMenu, missions: renderMissions, news: renderNews };
     const fn = map[state.panel]; if (!fn) return;
     const r = fn(state.panelArg);
     title.textContent = r.title; body.innerHTML = r.html;
@@ -9847,6 +9941,32 @@ const Snd = (function () {
     };
   }
 
+  // investimentos: melhorias dos serviços e grandes obras da cidade
+  function renderInvest() {
+    const c = state.city, pop = c.stats.pop || 0, mny = c.money;
+    const btn = (attr, t, ok, why) => `<button class="btn small ${ok ? '' : 'ghost'}" ${attr} ${ok ? '' : 'disabled'}>${t}</button>${!ok && why ? `<span class="sub" style="margin-left:6px">${esc(why)}</span>` : ''}`;
+    let html = `<div class="row big"><span>Caixa</span><b class="${mny < 0 ? 'bad' : ''}">${fmt(mny)}</b></div><div class="row"><span>Saldo mensal</span><b class="${c.stats.balance >= 0 ? 'good' : 'bad'}">${c.stats.balance >= 0 ? '+' : ''}${fmt(c.stats.balance)}</b></div>
+      <h4>Melhorias dos serviços</h4><p class="sub">Compre uma vez. O serviço fica melhor em toda a cidade e a manutenção dele sobe uns 10% por nível.</p>`;
+    for (const [k, u] of Object.entries(Sim.UPGRADES)) {
+      const l = c.upgLvl(k), has = c.buildings.some(b => u.kinds.includes(b.kind));
+      html += `<div class="mission"><div class="row"><span>${u.ic} <b>${u.name}</b></span><b>${'★'.repeat(l)}${'☆'.repeat(u.tiers.length - l)}</b></div>`;
+      u.tiers.forEach((t, n) => { const done = n < l, next = n === l; html += `<div class="row"><span>${done ? '✅' : t.ic} ${esc(t.name)}<br><small class="sub">${esc(t.desc)}</small></span><b>${done ? '' : fmt(t.cost)}</b></div>`;
+        if (next) { const why = !has ? `Construa ${u.kinds[0] === 'hospital' ? 'um hospital' : u.kinds[0] === 'police' ? 'uma delegacia' : 'um quartel'} primeiro.` : pop < t.unlock ? `Libera com ${t.unlock.toLocaleString('pt-BR')} habitantes.` : mny < t.cost ? 'Falta dinheiro.' : ''; html += `<div class="actions">${btn(`data-upg="${k}"`, 'Comprar ' + t.name, !why, why)}</div>`; } });
+      html += '</div>';
+    }
+    html += `<h4>Grandes obras</h4><p class="sub">Paga de uma vez, leva alguns meses e vale para a cidade toda. Depois de pronta tem uma manutenção pequena.</p>`;
+    for (const [k, w] of Object.entries(Sim.WORKS)) {
+      const st = c.works && c.works[k];
+      const stTxt = st ? (st.done ? '<b class="good">✅ Pronta</b>' : `<b>🏗️ ${w.months - st.left}/${w.months} meses</b>`) : `<b>${fmt(w.cost)}</b>`;
+      html += `<div class="mission"><div class="row"><span>${w.ic} <b>${esc(w.name)}</b><br><small class="sub">${esc(w.desc)} Manutenção ${fmt(w.upkeep)}/mês.</small></span>${stTxt}</div>${st && !st.done ? bar((w.months - st.left) / w.months, 'var(--accent)') : ''}`;
+      if (!st) { const why = pop < w.unlock ? `Libera com ${w.unlock.toLocaleString('pt-BR')} habitantes.` : mny < w.cost ? 'Falta dinheiro.' : ''; html += `<div class="actions">${btn(`data-work="${k}"`, 'Começar a obra', !why, why)}</div>`; }
+      html += '</div>';
+    }
+    return { title: 'Obras e melhorias', html, after: body => {
+      body.querySelectorAll('[data-upg]').forEach(el => el.addEventListener('click', () => { const r = c.buyUpgrade(el.dataset.upg); if (!r.ok) toast(r.reason, 'warn'); else { sfx('money'); toast(`${r.tier.ic} ${r.tier.name} comprado!`, 'good'); } state.dbDirty = true; renderPanel(); }));
+      body.querySelectorAll('[data-work]').forEach(el => el.addEventListener('click', () => { const r = c.startWork(el.dataset.work); if (!r.ok) toast(r.reason, 'warn'); else sfx('build'); state.dbDirty = true; renderPanel(); }));
+    } };
+  }
   // conselheiro: os maiores problemas da cidade e o que fazer com cada um
   // tudo que pede atenção agora, com Ir (leva até o lugar) e Resolver (abre a ferramenta certa)
   const ISSUE_FIX = [
@@ -9878,6 +9998,8 @@ const Snd = (function () {
       add({ pri: 3, ic: e.w >= 8 ? '🔴' : '🟠', t: `${e.label}${e.n ? ` (${plural(e.n, 'prédio', 'prédios')})` : ''}`, d: e.tip || '', x: wb ? wb.x : undefined, z: wb ? wb.z : undefined, cat: fx[1], tool: fx[2], panel: fx[3], ov: fx[4] });
     }
     { const ms = c.missionStatus(); if (ms && ms.cur < ms.goal) { const MT = { m2: ['services', c.buildings.some(b => b.kind === 'police') ? 'fire' : 'police'], m4: ['services', 'school'], m5: ['roads', 'avenue'], m6: ['terrain', 'land'], m7: ['roads', 'road'], m9: ['services', 'bus'], m9b: ['services', 'busline'], m9c: ['services', 'cemetery'], m11: ['services', 'university'], m11b: ['zones', 'zoneO'], m12b: ['services', 'metroline'] }[ms.mission.id]; const t0 = MT && (!DEFS[MT[1]] || c.isUnlocked(MT[1])) ? MT : null; add({ pri: 4, ic: '🎯', t: `Meta: ${ms.mission.title} (${ms.cur.toLocaleString('pt-BR')}/${ms.goal.toLocaleString('pt-BR')})`, d: `${ms.mission.desc} Prêmio: ${fmt(ms.mission.reward)}.`, cat: t0 ? t0[0] : null, tool: t0 ? t0[1] : null, panel: t0 ? null : 'missions' }); } }
+    { const exp = s.expenses || 0, opts = []; if (c.money > Math.max(15000, exp * 12) && (s.balance || 0) > 0) { for (const [k, u] of Object.entries(Sim.UPGRADES)) { const t = u.tiers[c.upgLvl(k)]; if (t && (s.pop || 0) >= t.unlock && c.money >= t.cost && c.buildings.some(b => u.kinds.includes(b.kind))) opts.push(t.ic + ' ' + t.name); } for (const [k, w] of Object.entries(Sim.WORKS)) if (!(c.works && c.works[k]) && (s.pop || 0) >= w.unlock && c.money >= w.cost) opts.push(w.ic + ' ' + w.name);
+      if (opts.length) add({ pri: 4, ic: '💰', t: `Dinheiro sobrando (${fmt(c.money)}): hora de investir`, d: 'Dá para fazer agora: ' + opts.slice(0, 4).join(', ') + (opts.length > 4 ? ' e mais.' : '.'), panel: 'invest' }); } }
     return out.sort((a, b) => a.pri - b.pri);
   }
   function jamTip(h) {
