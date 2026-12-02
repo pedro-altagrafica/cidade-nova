@@ -1923,6 +1923,27 @@ const Sim = (function () {
       this.event(`🔥 Incêndio grande! O fogo pegou ${n > 1 ? `em ${n} prédios de uma vez` : 'num prédio e pode se espalhar'}. Bombeiros perto apagam mais rápido.`, 'warn', b0.x, b0.z, 'urgent', true);
       return { ok: true, n, x: b0.x, z: b0.z };
     }
+    // lotes prontos para zonear (perto de rua, com energia e água, livres); para casas evita poluição e indústria
+    goodLots(kind) {
+      if (this.roadNearDirty) this.recomputeRoadNear();
+      const out = [];
+      for (let i = 0; i < N; i++) {
+        if (this.road[i] || this.bld[i] >= 0 || this.zone[i] || (this.rail && this.rail[i]) || this.terrain[i] === T.WATER) continue;
+        if (!this.roadNear[i] || !this.powerCov[i] || !this.waterCov[i]) continue;
+        const x = i % W, z = (i / W) | 0; if (!this.isOwned(x, z)) continue;
+        if (kind === 'R' && (this.pollution[i] > 0.25 || this.indNear[i])) continue;
+        out.push(i);
+      }
+      return out;
+    }
+    // prédios de zona sem cobertura de um serviço (bombeiros, polícia...)
+    uncovered(kind) {
+      let n = 0, sx = 0, sz = 0; const L = [];
+      for (const b of this.buildings) { if (!ZSTAT[b.kind] || b.cons > 0 || b.abandoned || !(b.occ > 0)) continue; if (this.cov[kind][this.idx(b.x, b.z)] < 0.05) { n++; sx += b.x; sz += b.z; L.push(b); } }
+      if (!n) return { n: 0 };
+      const cx = sx / n, cz = sz / n; let best = L[0], bd = 1e9; for (const b of L) { const d = (b.x - cx) ** 2 + (b.z - cz) ** 2; if (d < bd) { bd = d; best = b; } }
+      return { n, x: best.x, z: best.z };
+    }
     // o que está segurando o crescimento agora, com o que fazer (categoria e ferramenta)
     growthBlock() {
       const s = this.stats, f = s.free || { R: 9, C: 9, I: 9 }, d = this.demand;
@@ -8744,7 +8765,7 @@ const Snd = (function () {
     document.querySelectorAll('#cats .cat').forEach(b => b.classList.toggle('on', b.dataset.cat === id));
     const cat = CATS.find(c => c.id === id);
     if (id === 'hand') setTool('hand');
-    else if (cat && cat.tools.length && !cat.tools.includes(state.tool)) setTool(cat.tools[0]);
+    else if (cat && cat.tools.length && !cat.tools.includes(state.tool)) { const c0 = state.city, ok = c0 ? cat.tools.find(t => !DEFS[t] ? !/line$/.test(t) : c0.isUnlocked(t)) : cat.tools[0]; if (ok) setTool(ok); else { setTool('hand'); const d0 = DEFS[cat.tools[0]]; if (d0 && d0.unlock) toast(`${cat.lb}: os primeiros liberam com ${d0.unlock} habitantes.`, 'info', 3000); } }
     renderSubbar();
     sfx('click');
   }
@@ -9657,15 +9678,20 @@ const Snd = (function () {
         if (hf.list.length) parts.push('<h4>Fatores</h4><ul class="factors">' + hf.list.map(f => `<li><span>${esc(f.label)}</span><b class="${f.v > 0 ? 'good' : 'bad'}">${f.v > 0 ? '+' : ''}${f.v}</b></li>`).join('') + '</ul>');
         else parts.push('<p class="sub">Nenhum serviço alcança este quarteirão ainda.</p>');
         if (b.level < 3 && !b.abandoned) {
-          const need = zs.lvNeed[b.level], edu = zs.eduNeed[b.level];
+          const dv = c.dens[i], hi = dv === 2, need = zs.lvNeed[b.level] * (hi ? 0.5 : 1), edu = zs.eduNeed[b.level] * (hi ? 0.5 : 1);
           const tips = [];
-          if (b.happy <= 55) tips.push('felicidade acima de 55%');
-          if (b.occ <= 0.65) tips.push('ocupação acima de 65%');
+          if (dv === 1) { parts.push(`<p class="sub">Zona de ${b.kind === 'C' ? 'lojinhas' : 'casas'}: fica sempre assim. Para virar prédio e caber mais gente, zoneie <b>${b.kind === 'C' ? '🏬 Centro comercial' : '🏢 Prédios'}</b> por cima deste lote.</p>`); }
+          else {
+          if (b.happy <= (hi ? 42 : 60)) tips.push(`felicidade acima de ${hi ? 42 : 60}%`);
+          if (b.occ <= (hi ? 0.42 : 0.82)) tips.push(`ocupação acima de ${hi ? 42 : 82}%`);
+          if (hi && c.stats.pop < (b.level === 1 ? 300 : 1500)) tips.push(`cidade com ${b.level === 1 ? 300 : '1.500'} habitantes`);
+          if (hi && b.kind === 'R' && b.level === 2 && c.cov.school[i] < 0.15) tips.push('escola por perto');
           if (lv < need) tips.push(`valor do terreno acima de ${Math.round(need * 100)} (hoje ${Math.round(lv * 100)})`);
           if (c.stats.education < edu) tips.push(`educação de ${Math.round(edu * 100)}% (hoje ${Math.round(c.stats.education * 100)}%)`);
-          if (c.dOf(b) <= 0.08) tips.push('mais demanda ' + ZONE_NAMES[LK].toLowerCase());
+          if (c.dOf(b) <= (hi && b.level === 2 ? 0.15 : 0.08)) tips.push('mais demanda ' + ZONE_NAMES[LK].toLowerCase());
           if (b.office && (c.stats.edu || 0) < 0.35) tips.push('moradores com mais estudo (escola e universidade)');
           parts.push(`<p class="sub">Para evoluir sozinho para ${LEVEL_NAMES[LK][b.level].toLowerCase()}: ${tips.length ? tips.join(', ') : 'quase lá, aguarde'}.</p>`);
+          }
         }
       } else {
         const d = DEFS[b.kind];
@@ -9830,20 +9856,26 @@ const Snd = (function () {
   function todoItems() {
     const c = state.city, s = c.stats, out = [];
     const add = (o) => out.push(o);
-    const blk = s.block; if (blk) add({ pri: 0, ic: blk.ic, t: 'A cidade não cresce: ' + blk.t.toLowerCase(), d: blk.d, cat: blk.cat, tool: blk.tool, ov: blk.ov });
+    const blk = s.block; if (blk) { const it = { pri: 0, ic: blk.ic, t: 'A cidade não cresce: ' + blk.t.toLowerCase(), d: blk.d, cat: blk.cat, tool: blk.tool, ov: blk.ov }; const zk = ZONE_OF[blk.tool];
+      if (zk) { const L = c.goodLots(zk === 'O' ? 'C' : zk); if (L.length) { const ctr = c.buildings.filter(b => Sim.ZSTAT[b.kind]); let cx = W / 2, cz = H / 2; if (ctr.length) { cx = ctr.reduce((a, b) => a + b.x, 0) / ctr.length; cz = ctr.reduce((a, b) => a + b.z, 0) / ctr.length; } let bi = L[0], bd = 1e9; for (const i of L) { const d = (i % W - cx) ** 2 + (((i / W) | 0) - cz) ** 2; if (d < bd) { bd = d; bi = i; } } it.x = bi % W; it.z = (bi / W) | 0; it.lots = L; it.d += ` Os ${L.length} lotes prontos (com rua, energia e água) ficam marcados em verde ao tocar em Resolver.`; } else it.d += ' Não sobrou lote pronto: estique uma rua para uma área com energia e água.'; }
+      if (/^Lotes sem/.test(blk.t)) { const pw = blk.t.includes('energia'); let bi = -1; for (let i = 0; i < c.N; i++) if (c.zone[i] && c.bld[i] < 0 && c.roadNear[i] && (pw ? !c.powerCov[i] : !c.waterCov[i])) { bi = i; break; } if (bi >= 0) { it.x = bi % W; it.z = (bi / W) | 0; it.d += ' Ir mostra um desses lotes.'; } }
+      if (blk.tool === 'zoneR' && (s.pop || 0) >= 250) { const low = c.buildings.filter(b => b.kind === 'R' && c.dens[c.idx(b.x, b.z)] === 1); if (low.length >= 20) { it.d += ` Dica: zona de Casas nunca vira prédio. Zoneie 🏢 Prédios por cima de algumas casas: o mesmo lote passa a abrigar bem mais gente.`; if (!it.lots || it.lots.length < 8) { it.tool = 'zoneRH'; const b0 = low[Math.floor(low.length / 2)]; it.x = b0.x; it.z = b0.z; it.lots = null; } } }
+      add(it); }
     const fire = c.buildings.filter(b => b.burning); if (fire.length) add({ pri: 0, ic: '🔥', t: `${plural(fire.length, 'prédio pegando fogo', 'prédios pegando fogo')}`, d: 'Bombeiros perto apagam rápido. Sem bombeiros, o fogo pode destruir o prédio.', x: fire[0].x, z: fire[0].z, cat: 'services', tool: 'fire' });
     if (c.flood && c.flood.some(v => v)) { const i = c.flood.findIndex(v => v); add({ pri: 1, ic: '🌊', t: 'Bairro alagado', d: 'A água baixa sozinha em 1 ou 2 meses; bombeiros perto ajudam.', x: i % W, z: (i / W) | 0 }); }
     if ((s.balance || 0) < 0) add({ pri: 1, ic: '💸', t: `Gastando mais do que arrecada (${fmt(s.balance)}/mês)`, d: 'Veja no Orçamento: suba um pouco o imposto, baixe a verba de algum serviço ou cresça a cidade.', panel: 'budget' });
-    if ((c.deadWait || 0) > 0) add({ pri: 1, ic: '🪦', t: `${c.deadWait} falecidos sem sepultura`, d: 'Construa um cemitério (ou outro, se o atual encheu).', cat: 'services', tool: 'cemetery' });
+    if ((c.deadWait || 0) > 0) add({ pri: 1, ic: '🪦', t: `${plural(c.deadWait, 'falecido sem sepultura', 'falecidos sem sepultura')}`, d: 'Construa um cemitério (ou outro, se o atual encheu).', cat: 'services', tool: 'cemetery' });
     for (const q of c.requestList()) add({ pri: 2, ic: '📣', t: `${q.hood} ${q.txt}`, d: `Faltam ${q.left} ${q.left === 1 ? 'mês' : 'meses'} · prêmio ${fmt(q.prize)}.`, x: q.x, z: q.z, cat: q.cat, tool: q.tool });
     const ab = c.buildings.filter(b => b.abandoned); if (ab.length) add({ pri: 2, ic: '🏚️', t: `${plural(ab.length, 'prédio abandonado', 'prédios abandonados')}`, d: 'Toque no prédio para ver o que falta nele. Ou demolir e tirar a zona.', x: ab[0].x, z: ab[0].z });
     if (R3.hotspots) for (const h of R3.hotspots(3)) { const hw = c.road[c.idx(h.x, h.z)] === 3; add({ pri: 2, ic: '🚗', t: `Cruzamento congestionado (~${Math.round(h.q)} carros parados)`, d: hw ? 'É uma entrada da rodovia: ligue mais uma rua na rodovia para dividir o fluxo.' : jamTip(h) + ' Toque no cruzamento para trocar.', x: h.x, z: h.z, cat: 'roads', tool: hw ? 'road' : h.rbt ? 'avenue' : 'signal' }); }
+    for (const [k, nm, t2] of [['fire', 'bombeiros', '🚒'], ['police', 'polícia', '👮']]) { if (!c.isUnlocked(k) || (s.pop || 0) < 250) continue; const u = c.uncovered(k); if (u.n >= 6) add({ pri: 3, ic: t2, t: `${plural(u.n, 'prédio', 'prédios')} sem ${nm} por perto`, d: k === 'fire' ? 'Incêndio aí demora a apagar e pode se espalhar. Construa um quartel perto desta área.' : 'Sem polícia o crime sobe e os moradores ficam infelizes. Construa uma delegacia perto desta área.', x: u.x, z: u.z, cat: 'services', tool: k, cov: k }); }
     for (const e of s.issues || []) {
       const fx = ISSUE_FIX.find(f => f[0].test(e.label)) || [];
       // o prédio onde esse incômodo pesa mais
       let wb = null, wv = 0; for (const b of c.buildings) { if (!Sim.ZSTAT[b.kind] || b.cons > 0) continue; const f = c.happinessFactors(b).list.find(q => q.label === e.label); if (f && f.v < wv) { wv = f.v; wb = b; } }
       add({ pri: 3, ic: e.w >= 8 ? '🔴' : '🟠', t: `${e.label}${e.n ? ` (${plural(e.n, 'prédio', 'prédios')})` : ''}`, d: e.tip || '', x: wb ? wb.x : undefined, z: wb ? wb.z : undefined, cat: fx[1], tool: fx[2], panel: fx[3], ov: fx[4] });
     }
+    { const ms = c.missionStatus(); if (ms && ms.cur < ms.goal) { const MT = { m2: ['services', c.buildings.some(b => b.kind === 'police') ? 'fire' : 'police'], m4: ['services', 'school'], m5: ['roads', 'avenue'], m6: ['terrain', 'land'], m7: ['roads', 'road'], m9: ['services', 'bus'], m9b: ['services', 'busline'], m9c: ['services', 'cemetery'], m11: ['services', 'university'], m11b: ['zones', 'zoneO'], m12b: ['services', 'metroline'] }[ms.mission.id]; const t0 = MT && (!DEFS[MT[1]] || c.isUnlocked(MT[1])) ? MT : null; add({ pri: 4, ic: '🎯', t: `Meta: ${ms.mission.title} (${ms.cur.toLocaleString('pt-BR')}/${ms.goal.toLocaleString('pt-BR')})`, d: `${ms.mission.desc} Prêmio: ${fmt(ms.mission.reward)}.`, cat: t0 ? t0[0] : null, tool: t0 ? t0[1] : null, panel: t0 ? null : 'missions' }); } }
     return out.sort((a, b) => a.pri - b.pri);
   }
   function jamTip(h) {
@@ -9857,7 +9889,7 @@ const Snd = (function () {
       : '<div class="advisor-ok"><b>Nada urgente agora. 👍</b><p class="sub">Siga as metas e vá crescendo a cidade.</p></div>';
     return { title: '⚠️ O que resolver agora', html, after: body => {
       body.querySelectorAll('[data-tgo]').forEach(el => el.addEventListener('click', () => { const q = state._todo[+el.dataset.tgo]; if (q) { goTo(q.x, q.z); sfx('click'); } }));
-      body.querySelectorAll('[data-tfix]').forEach(el => el.addEventListener('click', () => { const q = state._todo[+el.dataset.tfix]; if (!q) return; if (q.panel) { openPanel(q.panel); return; } closePanel(); if (q.ov) applyOverlay(q.ov); if (q.cat) selectCat(q.cat); if (q.tool) setTool(q.tool); if (q.x !== undefined) R3.centerOn(q.x, q.z); sfx('click'); }));
+      body.querySelectorAll('[data-tfix]').forEach(el => el.addEventListener('click', () => { const q = state._todo[+el.dataset.tfix]; if (!q) return; if (q.panel) { openPanel(q.panel); return; } closePanel(); if (q.ov) applyOverlay(q.ov); if (q.cat) selectCat(q.cat); if (q.tool) setTool(q.tool); if (q.x !== undefined) R3.centerOn(q.x, q.z); if (q.lots) { const L = q.lots.map(i => ({ x: i % W, z: (i / W) | 0 })); setTimeout(() => R3.setTiles(L, [0.35, 1, 0.5]), 50); } if (q.cov) applyOverlay(q.cov); sfx('click'); }));
     } };
   }
   function advisorHtml() {
