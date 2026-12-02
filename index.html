@@ -1113,8 +1113,8 @@ const Sim = (function () {
     }
 
     // prédios de serviço, decorações e prédios colocados à mão
-    canPlace(kind, x, z) {
-      const d = DEFS[kind], hd = HAND[kind];
+    canPlace(kind, x, z, noClear) {
+      const d = DEFS[kind], hd = HAND[kind]; const clr = new Set();
       if (!d && !hd) return { ok: false };
       const size = d ? d.size : 1, cost = d ? d.cost : hd.cost;
       if (!this.isUnlocked(kind)) return { ok: false, reason: `Libera com ${(d || hd).unlock} habitantes.` };
@@ -1128,7 +1128,7 @@ const Sim = (function () {
         if (this.terrain[i] === T.WATER) return { ok: false, reason: 'Não dá para construir na água.' };
         if (this.road[i]) return { ok: false, reason: 'Aqui tem rua.' };
         if (this.rail && this.rail[i]) return { ok: false, reason: 'Aqui tem trilho.' };
-        if (this.bld[i] >= 0) return { ok: false, reason: 'Local ocupado.' };
+        if (this.bld[i] >= 0) { const ob = this.bmap.get(this.bld[i]); if (noClear || !d || !ob || !ZSTAT[ob.kind] || ob.hand) return { ok: false, reason: 'Local ocupado.' }; clr.add(ob.id); }
         if (h0 === null) h0 = this.height[i]; else if (this.height[i] !== h0) return { ok: false, reason: 'O terreno precisa ser plano (use Elevar/Rebaixar).' };
       }
       if (d && d.needRoad && !this.hasRoadAround(x, z, size) && !this.sameKindBeside(kind, x, z, size)) return { ok: false, reason: 'Precisa ficar ao lado de uma rua.' };
@@ -1137,14 +1137,16 @@ const Sim = (function () {
         const mx = maxOf(kind, this.stats.pop), have = this.countOf(kind);
         if (have >= mx) { const per = d.per ? ` Mais um a cada ${Math.round(d.per / 1000)} mil habitantes.` : ''; return { ok: false, reason: `Com ${Math.round(this.stats.pop || 0).toLocaleString('pt-BR')} habitantes a cidade comporta ${mx === 1 ? 'um' : mx} (${d.name.toLowerCase()}).${per}${COMBO[kind] ? ' Dá para ampliar o que já existe, encostando ao lado.' : ''}` }; }
       }
-      if (this.money < cost) return { ok: false, reason: 'Dinheiro insuficiente.' };
-      return { ok: true };
+      let extra = 0; for (const id of clr) { const ob = this.bmap.get(id); extra += DEFS.bulldoze.cost * FW(ob) * FD(ob); }
+      if (this.money < cost + extra) return { ok: false, reason: 'Dinheiro insuficiente.' };
+      return clr.size ? { ok: true, clear: [...clr], extra } : { ok: true };
     }
 
     place(kind, x, z, rot) {
       const c = this.canPlace(kind, x, z); if (!c.ok) return c;
       const d = DEFS[kind], hd = HAND[kind];
       this.money -= d ? d.cost : hd.cost;
+      if (c.clear) { this.money -= c.extra; for (const id of c.clear) { const ob = this.bmap.get(id); if (ob) this.removeBuilding(ob); } for (let dz = 0; dz < d.size; dz++) for (let dx = 0; dx < d.size; dx++) { const j = this.idx(x + dx, z + dz); this.zone[j] = 0; if (this.dens) this.dens[j] = 0; } this.dirty.zones = true; this.markChunk(x, z); }
       const i = this.idx(x, z);
       let b;
       if (hd) {
@@ -1235,7 +1237,7 @@ const Sim = (function () {
       if (!DEFS[b.kind] || ZSTAT[b.kind] || b.hand) return { ok: false, reason: 'Só prédios de serviço podem ser movidos.' };
       const fp = []; for (let dz = 0; dz < FD(b); dz++) for (let dx = 0; dx < FW(b); dx++) { const i = this.idx(b.x + dx, b.z + dz); fp.push(i); this.bld[i] = -1; }
       const k = this.buildings.indexOf(b); if (k >= 0) this.buildings.splice(k, 1);
-      const m = this.money; this.money = 1e15; let r; try { r = this.canPlace(b.kind, x, z); } finally { this.money = m; if (k >= 0) this.buildings.splice(k, 0, b); for (const i of fp) this.bld[i] = b.id; }
+      const m = this.money; this.money = 1e15; let r; try { r = this.canPlace(b.kind, x, z, true); } finally { this.money = m; if (k >= 0) this.buildings.splice(k, 0, b); for (const i of fp) this.bld[i] = b.id; }
       if (r.ok && this.money < this.moveFee(b)) return { ok: false, reason: 'Dinheiro insuficiente.' };
       return r;
     }
@@ -9012,7 +9014,7 @@ const Snd = (function () {
     if (pd.mode === 'place') {
       const mv = state.moving && state.moving.kind === tool ? c.bmap.get(state.moving.id) : null;
       const chk = mv ? c.canMoveTo(mv, pd.a.x, pd.a.z) : c.canPlace(tool, pd.a.x, pd.a.z); const cost = mv ? c.moveFee(mv) : toolCost(tool);
-      return { count: 1, cost, ok: chk.ok, reason: chk.ok ? null : (chk.reason || 'Não dá para construir aqui.'), name };
+      return { count: 1, cost: cost + (chk.extra || 0), ok: chk.ok, reason: chk.ok ? null : (chk.reason || 'Não dá para construir aqui.'), name: chk.clear ? `${name} (no lugar de ${plural(chk.clear.length, 'imóvel', 'imóveis')})` : name };
     }
     if (pd.chain && !pd.b) return { count: 0, cost: 0, ok: false, reason: null, name, chain: true };
     const tiles = pendingTiles(pd);
