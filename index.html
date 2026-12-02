@@ -1969,6 +1969,24 @@ const Sim = (function () {
       }
       return out;
     }
+    // quem mais suja as casas: indústrias e usinas, com quantas casas poluídas no alcance
+    polluters() {
+      const homes = this.buildings.filter(b => b.kind === 'R' && b.cons === 0 && this.pollution[this.idx(b.x, b.z)] > 0.25), out = [];
+      if (!homes.length) return out;
+      for (const b of this.buildings) {
+        const d = DEFS[b.kind]; let R = 0, cx, cz;
+        if (b.kind === 'I' && !b.abandoned) { R = 3 + b.level; cx = b.x + 0.5; cz = b.z + 0.5; } else if (d && d.pollution) { R = d.pollRadius; cx = b.x + b.size / 2; cz = b.z + b.size / 2; } else continue;
+        let n = 0; for (const h of homes) if ((h.x + 0.5 - cx) ** 2 + (h.z + 0.5 - cz) ** 2 <= R * R) n++;
+        if (n) out.push({ b, n, name: b.kind === 'I' ? 'indústria' : (d.name || b.kind).toLowerCase() });
+      }
+      return out.sort((a, b) => b.n - a.n);
+    }
+    // prédios abandonados agrupados pelo motivo principal
+    abandonCauses() {
+      const m = new Map();
+      for (const b of this.buildings) { if (!b.abandoned) continue; const k = b.topIssue || 'Motivo variado'; const e = m.get(k) || { label: k, n: 0, b }; e.n++; m.set(k, e); }
+      return [...m.values()].sort((a, b) => b.n - a.n);
+    }
     // prédios de zona sem cobertura de um serviço (bombeiros, polícia...)
     uncovered(kind) {
       let n = 0, sx = 0, sz = 0; const L = [];
@@ -9988,13 +10006,15 @@ const Snd = (function () {
     if ((s.balance || 0) < 0) add({ pri: 1, ic: '💸', t: `Gastando mais do que arrecada (${fmt(s.balance)}/mês)`, d: 'Veja no Orçamento: suba um pouco o imposto, baixe a verba de algum serviço ou cresça a cidade.', panel: 'budget' });
     if ((c.deadWait || 0) > 0) add({ pri: 1, ic: '🪦', t: `${plural(c.deadWait, 'falecido sem sepultura', 'falecidos sem sepultura')}`, d: 'Construa um cemitério (ou outro, se o atual encheu).', cat: 'services', tool: 'cemetery' });
     for (const q of c.requestList()) add({ pri: 2, ic: '📣', t: `${q.hood} ${q.txt}`, d: `Faltam ${q.left} ${q.left === 1 ? 'mês' : 'meses'} · prêmio ${fmt(q.prize)}.`, x: q.x, z: q.z, cat: q.cat, tool: q.tool });
-    const ab = c.buildings.filter(b => b.abandoned); if (ab.length) add({ pri: 2, ic: '🏚️', t: `${plural(ab.length, 'prédio abandonado', 'prédios abandonados')}`, d: 'Toque no prédio para ver o que falta nele. Ou demolir e tirar a zona.', x: ab[0].x, z: ab[0].z });
+    { const ca = c.abandonCauses(); if (ca.length) { const tot = ca.reduce((a, e) => a + e.n, 0), top = ca[0], fx = ISSUE_FIX.find(f => f[0].test(top.label)) || [];
+      add({ pri: 2, ic: '🏚️', t: `${plural(tot, 'prédio abandonado', 'prédios abandonados')}`, d: `Motivo: ${ca.slice(0, 3).map(e => `${e.label.toLowerCase()} (${e.n})`).join(', ')}. ${ISSUE_TIPS[top.label] || ''} Resolvendo, eles voltam a ser ocupados.`, x: top.b.x, z: top.b.z, cat: fx[1], tool: fx[2], panel: fx[3], ov: fx[4] }); } }
     if (R3.hotspots) for (const h of R3.hotspots(3)) { const hw = c.road[c.idx(h.x, h.z)] === 3; add({ pri: 2, ic: '🚗', t: `Cruzamento congestionado (~${Math.round(h.q)} carros parados)`, d: hw ? 'É uma entrada da rodovia: ligue mais uma rua na rodovia para dividir o fluxo.' : jamTip(h) + ' Toque no cruzamento para trocar.', x: h.x, z: h.z, cat: 'roads', tool: hw ? 'road' : h.rbt ? 'avenue' : 'signal' }); }
     for (const [k, nm, t2] of [['fire', 'bombeiros', '🚒'], ['police', 'polícia', '👮']]) { if (!c.isUnlocked(k) || (s.pop || 0) < 250) continue; const u = c.uncovered(k); if (u.n >= 6) add({ pri: 3, ic: t2, t: `${plural(u.n, 'prédio', 'prédios')} sem ${nm} por perto`, d: k === 'fire' ? 'Incêndio aí demora a apagar e pode se espalhar. Construa um quartel perto desta área.' : 'Sem polícia o crime sobe e os moradores ficam infelizes. Construa uma delegacia perto desta área.', x: u.x, z: u.z, cat: 'services', tool: k, cov: k }); }
     for (const e of s.issues || []) {
       const fx = ISSUE_FIX.find(f => f[0].test(e.label)) || [];
       // o prédio onde esse incômodo pesa mais
       let wb = null, wv = 0; for (const b of c.buildings) { if (!Sim.ZSTAT[b.kind] || b.cons > 0) continue; const f = c.happinessFactors(b).list.find(q => q.label === e.label); if (f && f.v < wv) { wv = f.v; wb = b; } }
+      if (/poluição/i.test(e.label)) { const pl = c.polluters(); if (pl.length) { const t = pl[0]; add({ pri: 3, ic: e.w >= 8 ? '🔴' : '🟠', t: `${e.label}${e.n ? ` (${plural(e.n, 'prédio', 'prédios')})` : ''}`, d: `A ${t.name} mais perto das casas suja ${plural(t.n, 'casa', 'casas')}${pl.length > 1 ? ` (outras ${pl.length - 1} fontes também)` : ''}. Plante uma praça ou árvores entre ela e as casas, mova a ${t.name} para longe (segure o dedo nela → Mover)${c.isUnlocked && !c.workDone('greenway') ? ' ou faça o 🌳 Corredor verde em Obras' : ''}.`, x: t.b.x, z: t.b.z, cat: 'leisure', tool: 'park', ov: 'pollution' }); continue; } }
       add({ pri: 3, ic: e.w >= 8 ? '🔴' : '🟠', t: `${e.label}${e.n ? ` (${plural(e.n, 'prédio', 'prédios')})` : ''}`, d: e.tip || '', x: wb ? wb.x : undefined, z: wb ? wb.z : undefined, cat: fx[1], tool: fx[2], panel: fx[3], ov: fx[4] });
     }
     { const ms = c.missionStatus(); if (ms && ms.cur < ms.goal) { const MT = { m2: ['services', c.buildings.some(b => b.kind === 'police') ? 'fire' : 'police'], m4: ['services', 'school'], m5: ['roads', 'avenue'], m6: ['terrain', 'land'], m7: ['roads', 'road'], m9: ['services', 'bus'], m9b: ['services', 'busline'], m9c: ['services', 'cemetery'], m11: ['services', 'university'], m11b: ['zones', 'zoneO'], m12b: ['services', 'metroline'] }[ms.mission.id]; const t0 = MT && (!DEFS[MT[1]] || c.isUnlocked(MT[1])) ? MT : null; add({ pri: 4, ic: '🎯', t: `Meta: ${ms.mission.title} (${ms.cur.toLocaleString('pt-BR')}/${ms.goal.toLocaleString('pt-BR')})`, d: `${ms.mission.desc} Prêmio: ${fmt(ms.mission.reward)}.`, cat: t0 ? t0[0] : null, tool: t0 ? t0[1] : null, panel: t0 ? null : 'missions' }); } }
