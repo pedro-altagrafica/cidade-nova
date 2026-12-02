@@ -496,7 +496,7 @@ const Sim = (function () {
     bus:      { name: 'Ponto de ônibus',   cost: 400,   upkeep: 30,  size: 1, cat: 'services', cov: 'bus',        radius: 7,  needRoad: true, unlock: 300,  desc: 'Tira carros das ruas num raio de 7 quadras.' },
     trainst:  { name: 'Estação de trem',   cost: 8000,  upkeep: 250, size: 2, cat: 'services', cov: 'metro',      radius: 10, needRoad: true, unlock: 1500, desc: 'Encoste os trilhos nela e ligue as estações com uma linha de trem. Ferrovia que chega à borda do mapa traz turistas e cargas de fora.' },
     metro:    { name: 'Estação de metrô',  cost: 6000,  upkeep: 400, size: 2, cat: 'services', cov: 'metro',      radius: 12, needRoad: true, unlock: 3000, desc: 'Reduz muito o trânsito e valoriza a região.' },
-    cemetery: { name: 'Cemitério',         cost: 2500,  upkeep: 100, size: 2, cat: 'services', needRoad: true, unlock: 400, graves: 400, desc: 'Sepulta os moradores que morrem de velhice. Cada cemitério tem 400 vagas; quando enche, construa outro.' },
+    cemetery: { name: 'Cemitério',         cost: 2500,  upkeep: 100, size: 2, cat: 'services', needRoad: true, unlock: 400, graves: 1000, desc: 'Sepulta os moradores que morrem de velhice. Cada cemitério tem 1.000 vagas e libera algumas por ano (ossuário): um atende uns 10 mil moradores.' },
     landfill: { name: 'Aterro sanitário',  cost: 1800,  upkeep: 120, size: 2, cat: 'services', cov: 'garbage',    radius: 14, pollution: 0.6, pollRadius: 5, needRoad: true, unlock: 400, desc: 'Recolhe o lixo, mas polui os vizinhos.' },
     cargo:    { name: 'Terminal de carga',  cost: 6000,  upkeep: 150, size: 2, cat: 'services', cov: 'cargo',      radius: 16, needRoad: true, unlock: 1200, desc: 'Trem de carga leva e traz a produção das indústrias por perto: elas rendem 20% mais e menos caminhões passam pela cidade.' },
     recycling:{ name: 'Reciclagem',        cost: 4500,  upkeep: 220, size: 2, cat: 'services', cov: 'garbage',    radius: 16, needRoad: true, unlock: 2000, desc: 'Recolhe o lixo sem poluir.' },
@@ -969,6 +969,7 @@ const Sim = (function () {
 
     placeRail(x, z) {
       if (!this.inb(x, z)) return { ok: false };
+      for (const l of this.lines || []) if (l.cutWarn) l.cutWarn = false;
       const i = this.idx(x, z);
       if (!this.isOwned(x, z)) return { ok: false, reason: 'Compre este terreno primeiro (categoria Terreno).' };
       if (this.rail[i]) return { ok: true, nothing: true };
@@ -1091,6 +1092,8 @@ const Sim = (function () {
       if (this.rail[i]) {
         if (this.money < DEFS.bulldoze.cost) return { ok: false, reason: 'Dinheiro insuficiente.' };
         this.money -= DEFS.bulldoze.cost; this.rail[i] = 0; this.railVer = (this.railVer || 0) + 1; this.markChunk(x, z);
+        const cut = (this.lines || []).filter(l => l.mode === 'train' && !l.cutWarn && l.stops.some((q, k) => { const n = l.stops[(k + 1) % l.stops.length], A = this.bmap.get(this.bld[this.idx(q.x, q.z)]), B = this.bmap.get(this.bld[this.idx(n.x, n.z)]); return A && B && A !== B && !this.stationRailPath(A, B); }));
+        for (const l of cut) { l.cutWarn = true; this.event(`🚆 A linha ${l.name} ficou sem trilho entre as estações: os trens param até você religar.`, 'warn', x, z); }
         return { ok: true, what: 'rail' };
       }
       if (this.road[i]) {
@@ -1881,7 +1884,9 @@ const Sim = (function () {
       const cems = this.buildings.filter(b => b.kind === 'cemetery' && !(b.cons > 0)), capOf = b => this.graveCap(b), cap = cems.reduce((a, b) => a + capOf(b), 0);
       for (const k of Object.keys(this.graveUse)) if (!this.bmap.get(+k)) delete this.graveUse[k];
       let deaths = 0;
-      if (pop >= 400) { this.deathCarry += pop * this.elderly * 0.01 * (1 - 0.5 * hosp); deaths = Math.floor(this.deathCarry); this.deathCarry -= deaths; }
+      if (pop >= 400) { this.deathCarry += pop * this.elderly * 0.003 * (1 - 0.4 * hosp); deaths = Math.floor(this.deathCarry); this.deathCarry -= deaths; }
+      // ossuário: túmulos antigos liberam vaga aos poucos (~7% ao ano)
+      for (const b of cems) { const u = this.graveUse[b.id] || 0; if (u > 0) { const fr = (this.graveFree || 0) + u * 0.006; this.graveFree = fr - Math.floor(fr); this.graveUse[b.id] = Math.max(0, u - Math.floor(fr)); } }
       s.deaths = deaths; let todo = deaths + this.deadWait;
       for (const b of cems) { const u = this.graveUse[b.id] || 0, put = Math.min(todo, capOf(b) - u); if (put > 0) { this.graveUse[b.id] = u + put; todo -= put; } }
       this.deadWait = todo;
@@ -9016,6 +9021,7 @@ const Snd = (function () {
         cost += 4; count++;
       } else if (tool === 'bulldoze') {
         if (c.bld[i] >= 0) { const id = c.bld[i]; if (seen.has(id)) continue; seen.add(id); const b = c.bmap.get(id); cost += DEFS.bulldoze.cost * (b ? (b.w ? b.w * b.d : b.size * b.size) : 1); count++; }
+        else if (c.rail && c.rail[i]) { cost += DEFS.bulldoze.cost; count++; }
         else if (c.road[i]) { if (c.road[i] === 3) { blocked++; reason = reason || 'A rodovia é do estado: não pode ser demolida.'; continue; } cost += DEFS.bulldoze.cost; count++; }
         else if (c.zone[i]) count++;
         else if (c.terrain[i] === T.FOREST) { cost += DEFS.bulldoze.cost; count++; }
@@ -9705,6 +9711,12 @@ const Snd = (function () {
         common();
         parts.push('<div class="actions"><button class="btn ghost" data-routes>🧭 Ver rotas daqui</button><button class="btn ghost" data-walk>Andar aqui</button><button class="btn danger" data-demolish>Demolir</button></div>');
       }
+    } else if (c.rail && c.rail[i]) {
+      title = c.terrain[i] === T.WATER ? 'Ponte de trilho' : 'Trilho';
+      const tl = (c.lines || []).filter(l => l.mode === 'train');
+      parts.push(`<p class="sub">Por aqui passam os trens. Para demolir um trecho grande, use 🚜 Demolir e marque a área.</p><div class="row"><span>Linhas de trem na cidade</span><b>${tl.map(l => `<span style="color:${l.color}">●</span> ${esc(l.name)}`).join(' ') || 'nenhuma'}</b></div>`);
+      common();
+      parts.push('<div class="actions"><button class="btn ghost" data-walk>Andar aqui</button><button class="btn danger" data-demolish>Demolir trilho</button></div>');
     } else if (c.zone[i]) {
       const k = c.zone[i] === 4 ? 'O' : Sim.ZK[c.zone[i]];
       title = `Zona ${ZONE_NAMES[k].toLowerCase()} vazia`;
