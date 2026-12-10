@@ -740,6 +740,7 @@ const Sim = (function () {
       this.rail = new Uint8Array(N);     // trilho de trem (pode cruzar rua: passagem de nível)
       this.oneway = new Uint8Array(N);   // mão única: 0 = mão dupla; 1 = +x, 2 = −x, 3 = +z, 4 = −z
       this.rbt = new Uint8Array(N);      // rotatória no cruzamento
+      this.ovp = new Uint8Array(N);      // viaduto no cruzamento: 1 = rua norte-sul passa por cima, 2 = leste-oeste por cima
       this.sigm = new Uint8Array(N);     // semáforo escolhido pelo jogador: 0 automático, 1 sempre com, 2 sempre sem     // densidade escolhida: 0 = mista (zonas antigas), 1 = baixa (casas e lojinhas), 2 = alta (prédios)
       this.road = new Uint8Array(N);
       // ruas desenhadas em curva: número do traçado em cada quadra (0 = rua comum, reta) e os traçados desenhados
@@ -1130,7 +1131,7 @@ const Sim = (function () {
         if (this.road[i] === 3) return { ok: false, reason: 'A rodovia é do estado: não pode ser demolida.' };
         if (this.money < DEFS.bulldoze.cost) return { ok: false, reason: 'Dinheiro insuficiente.' };
         this.money -= DEFS.bulldoze.cost;
-        this.road[i] = 0; this.curveOf[i] = 0; this.oneway[i] = 0; this.rbt[i] = 0; this.markRoad(x, z); this.dirty.buildings = true;
+        this.road[i] = 0; this.curveOf[i] = 0; this.oneway[i] = 0; this.rbt[i] = 0; this.ovp[i] = 0; this.markRoad(x, z); this.dirty.buildings = true;
         return { ok: true, what: 'road' };
       }
       if (this.zone[i]) { this.zone[i] = 0; this.dirty.zones = true; return { ok: true, what: 'zone' }; }
@@ -2186,6 +2187,31 @@ const Sim = (function () {
       this.markRoad(x, z); this.roadsVersion = (this.roadsVersion || 0) + 1;
       return { ok: true, mode: m };
     }
+    // viaduto: num cruzamento de 4 ruas, uma das direções passa por cima (sem semáforo e sem conversão ali)
+    // precisa de uma quadra reta antes e depois na direção de cima para as rampas
+    ovpCheck(i, axis) {
+      const x = i % W, z = (i / W) | 0, r = this.road;
+      if (!r[i] || r[i] === 3 || this.roadDeg(i) !== 4) return 'O viaduto vai num cruzamento de 4 ruas.';
+      if (this.terrain[i] === T.WATER || (this.rail && this.rail[i])) return 'Aqui não dá para fazer viaduto.';
+      const along = axis === 1 ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0]], side = axis === 1 ? [[1, 0], [-1, 0]] : [[0, 1], [0, -1]];
+      for (const [dx, dz] of along) { const xx = x + dx, zz = z + dz; if (!this.inb(xx, zz)) return 'Falta espaço para a rampa.'; const j = this.idx(xx, zz);
+        if (!r[j] || r[j] === 3 || this.ovp[j] || this.rbt[j] || this.terrain[j] === T.WATER) return 'A rampa precisa de uma quadra de rua reta antes e depois do cruzamento.';
+        for (const [sx, sz] of side) { const k = this.idx(xx + sx, zz + sz); if (this.inb(xx + sx, zz + sz) && this.roadConn(j, k)) return 'A rampa precisa de uma quadra de rua reta (sem esquina) antes e depois do cruzamento.'; }
+        if (this.height[j] !== this.height[i]) return 'O terreno precisa ser plano para as rampas.'; }
+      return null;
+    }
+    setOverpass(x, z) {
+      const i = this.idx(x, z), cur = this.ovp[i] || 0;
+      // toque cicla: norte-sul por cima → leste-oeste por cima → sem viaduto
+      for (const nx of cur === 0 ? [1, 2] : cur === 1 ? [2, 0] : [0]) {
+        if (nx === 0) { this.ovp[i] = 0; this.markRoad(x, z); this.roadsVersion = (this.roadsVersion || 0) + 1; return { ok: true, mode: 0 }; }
+        const why = this.ovpCheck(i, nx); if (why) { if (cur === 0 && nx === 1) continue; if (cur === 1) { this.ovp[i] = 0; this.markRoad(x, z); this.roadsVersion = (this.roadsVersion || 0) + 1; return { ok: true, mode: 0 }; } return { ok: false, reason: why }; }
+        if (cur === 0) { if (this.money < 2500) return { ok: false, reason: 'Dinheiro insuficiente.' }; this.money -= 2500; }
+        this.ovp[i] = nx; this.rbt[i] = 0; if (this.sigm) this.sigm[i] = 0; this.markRoad(x, z); this.roadsVersion = (this.roadsVersion || 0) + 1;
+        return { ok: true, mode: nx };
+      }
+      return { ok: false, reason: this.ovpCheck(i, 1) || this.ovpCheck(i, 2) };
+    }
     toggleRbt(x, z) {
       const i = this.idx(x, z);
       if (!this.road[i] || this.road[i] === 3 || this.roadDeg(i) < 3) return { ok: false, reason: 'A rotatória vai num cruzamento (3 ou 4 ruas se encontrando).' };
@@ -2317,7 +2343,7 @@ const Sim = (function () {
       return {
         v: 3, W, H, seed: this.seed, scenario: { ...this.scenario }, name: this.name, money: Math.round(this.money * 100) / 100, tax: this.tax, taxBy: { ...(this.taxBy || {}) },
         month: this.month, year: this.year, stepCount: this.stepCount, maxPop: this.maxPop, nextId: this.nextId,
-        terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), oneway: enc(this.oneway), rbt: enc(this.rbt), sigm: enc(this.sigm), rail: enc(this.rail), flood: enc(this.flood), aging: { e: this.elderly, w: this.deadWait, c: this.deathCarry, g: this.graveUse }, road: enc(this.road), owned: enc(this.owned),
+        terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), oneway: enc(this.oneway), rbt: enc(this.rbt), ovp: enc(this.ovp), sigm: enc(this.sigm), rail: enc(this.rail), flood: enc(this.flood), aging: { e: this.elderly, w: this.deadWait, c: this.deathCarry, g: this.graveUse }, road: enc(this.road), owned: enc(this.owned),
         buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0, b.office ? 1 : 0, b.dmg | 0]),
         milestones: this.milestones.slice(), loans: this.loans.map(l => ({ ...l })), demand: { ...this.demand },
         flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, upg: this.upg || {}, works: this.works || {}, missionId: (MISSIONS[this.missionIdx] || {}).id || null, lines: this.lines || [], lineSeq: this.lineSeq || 0, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
@@ -2336,7 +2362,7 @@ const Sim = (function () {
       if (data.v === 1) data = City.migrateV1(data);
       if ((data.v !== 2 && data.v !== 3) || data.W !== W || data.H !== H) throw new Error('Arquivo de cidade inválido.');
       const c = new City(data.seed, data.scenario);
-      dec(data.terrain, c.terrain); dec(data.height, c.height); dec(data.zone, c.zone); if (data.dens) dec(data.dens, c.dens); if (data.oneway) dec(data.oneway, c.oneway); if (data.rail) dec(data.rail, c.rail); if (data.sigm) dec(data.sigm, c.sigm); if (data.flood) dec(data.flood, c.flood); if (data.aging) { c.elderly = data.aging.e || 0.1; c.deadWait = data.aging.w || 0; c.deathCarry = data.aging.c || 0; c.graveUse = data.aging.g || {}; } if (data.rbt) dec(data.rbt, c.rbt); dec(data.road, c.road); dec(data.owned, c.owned);
+      dec(data.terrain, c.terrain); dec(data.height, c.height); dec(data.zone, c.zone); if (data.dens) dec(data.dens, c.dens); if (data.oneway) dec(data.oneway, c.oneway); if (data.rail) dec(data.rail, c.rail); if (data.sigm) dec(data.sigm, c.sigm); if (data.flood) dec(data.flood, c.flood); if (data.aging) { c.elderly = data.aging.e || 0.1; c.deadWait = data.aging.w || 0; c.deathCarry = data.aging.c || 0; c.graveUse = data.aging.g || {}; } if (data.rbt) dec(data.rbt, c.rbt); if (data.ovp) dec(data.ovp, c.ovp); dec(data.road, c.road); dec(data.owned, c.owned);
       c.recomputeWaterDist();
       c.name = data.name || 'Cidade Nova'; c.money = data.money; c.tax = data.tax; c.taxBy = data.taxBy && data.taxBy.R !== undefined ? { ...data.taxBy } : { R: data.tax, C: data.tax, I: data.tax };
       c.month = data.month; c.year = data.year; c.stepCount = data.stepCount || 0; c.maxPop = data.maxPop || 0; c.nextId = data.nextId || 1;
@@ -5053,8 +5079,9 @@ const R3 = (function () {
     return city.height[i] * TH + r * TH;
   }
   function roadY(a, b, t) {
-    const dx = (b % W) - (a % W), dz = ((b / W) | 0) - ((a / W) | 0);
-    return t < 0.5 ? surfY(a, 0.5 + dx * t, 0.5 + dz * t) : surfY(b, 0.5 - dx * (1 - t), 0.5 - dz * (1 - t));
+    const dx = (b % W) - (a % W), dz = ((b / W) | 0) - ((a / W) | 0), ax = dz !== 0 ? 1 : 2;
+    if (t < 0.5) { const u = 0.5 + dx * t, v = 0.5 + dz * t; return surfY(a, u, v) + ovLift(a, u, v, ax); }
+    const u = 0.5 - dx * (1 - t), v = 0.5 - dz * (1 - t); return surfY(b, u, v) + ovLift(b, u, v, ax);
   }
   function patch(gb, i, x, z, u0, v0, u1, v1, yOff, col, mask) {
     const c = cellUV('plain');
@@ -6521,7 +6548,9 @@ const R3 = (function () {
     const dx = bx - ax, dz = bz - az;
     const ramp = rampMaskC(a) || rampMaskC(b) || isDeck(a) || isDeck(b), yc = ramp ? 0 : roadY(a, b, c.t);
     const yAt = (x, z) => { const i = tileIndexAt(x, z); return i >= 0 && city.road[i] ? surfY(i, x + HW - (i % W), z + HH - ((i / W) | 0)) : roadY(a, b, c.t); };
+    const ovR = !ramp && isCar && ovAnyCache() && (ovAxisOf(a) || ovAxisOf(b) || ovNearAx(a) || ovNearAx(b));
     const fin = (x, z, rot) => {
+      if (ovR) return { x, y: yc, z, rot, pitch: -Math.atan2(roadY(a, b, Math.min(1, c.t + 0.1)) - roadY(a, b, Math.max(0, c.t - 0.1)), 0.2) };
       if (!ramp) return { x, y: yc, z, rot, pitch: 0 };
       let pitch = 0;
       if (isCar) { const fx = Math.sin(rot) * 0.11, fz = Math.cos(rot) * 0.11; pitch = -Math.atan2(yAt(x + fx, z + fz) - yAt(x - fx, z - fz), 0.22); }
@@ -6555,26 +6584,45 @@ const R3 = (function () {
   let loadMap = null, pDist = null, pPrev = null;
   function carPath(from, to, avoid, avoidW) {
     if (from === to) return [from];
-    if (!pDist) { pDist = new Float64Array(N); pPrev = new Int32Array(N); }
+    const OV = city.ovp, ovOn = !!(OV && OV.some && ovAnyCache());
+    if (!pDist || pDist.length < 2 * N) { pDist = new Float64Array(2 * N); pPrev = new Int32Array(2 * N); }
     pDist.fill(Infinity); pDist[from] = 0; pPrev[from] = -1;
     const hd = [0], hn = [from];
+    if (ovOn && OV[from]) { pDist[from + N] = 0; pPrev[from + N] = -1; hd.push(0); hn.push(from + N); }
     while (hn.length) {
       // tira o menor da fila
       const d = hd[0], u = hn[0], ld = hd.pop(), ln = hn.pop();
       if (hn.length) { let k = 0; const n = hn.length; for (;;) { let c = 2 * k + 1; if (c >= n) break; if (c + 1 < n && hd[c + 1] < hd[c]) c++; if (hd[c] >= ld) break; hd[k] = hd[c]; hn[k] = hn[c]; k = c; } hd[k] = ld; hn[k] = ln; }
       if (d > pDist[u]) continue;
-      if (u === to) { const p = []; for (let q = to; q >= 0; q = pPrev[q]) p.push(q); return p.reverse(); }
-      const ux = u % W, uz = (u / W) | 0;
+      const tu = u >= N ? u - N : u;
+      if (tu === to) { const p = []; for (let q = u; q >= 0; q = pPrev[q]) p.push(q >= N ? q - N : q); return p.reverse(); }
+      const ux = tu % W, uz = (tu / W) | 0, uOv = ovOn && OV[tu];
       for (const [ox, oz] of NB4) {
-        const xx = ux + ox, zz = uz + oz; if (xx < 0 || zz < 0 || xx >= W || zz >= H) continue; const v = zz * W + xx; if (!vConn(u, v)) continue;
-        if (city.oneway) { const code = ox === 1 ? 1 : ox === -1 ? 2 : oz === 1 ? 3 : 4, ou = city.oneway[u], ov = city.oneway[v]; if ((ou && ou !== code) || (ov && ov !== code)) continue; }
-        const rt = city.road[v]; let w = rt === 2 ? 0.7 : rt === 3 ? 0.55 : 1;
-        if (loadMap) w += loadMap[v] * 1.2; if (isJunction(v)) w += isSignal(v) ? 0.5 : 0.25; if (v === avoid) w += avoidW || 8;
+        if (uOv && (u >= N ? oz !== 0 : ox !== 0)) continue;   // no viaduto só segue reto
+        const xx = ux + ox, zz = uz + oz; if (xx < 0 || zz < 0 || xx >= W || zz >= H) continue; const tv = zz * W + xx; if (!vConn(tu, tv)) continue;
+        if (city.oneway) { const code = ox === 1 ? 1 : ox === -1 ? 2 : oz === 1 ? 3 : 4, ou = city.oneway[tu], ov = city.oneway[tv]; if ((ou && ou !== code) || (ov && ov !== code)) continue; }
+        const v = ovOn && OV[tv] && ox !== 0 ? tv + N : tv;
+        const rt = city.road[tv]; let w = rt === 2 ? 0.7 : rt === 3 ? 0.55 : 1;
+        if (loadMap) w += loadMap[tv] * 1.2; if (isJunction(tv)) w += isSignal(tv) ? 0.5 : 0.25; if (tv === avoid) w += avoidW || 8;
         const nd = d + w; if (nd >= pDist[v]) continue; pDist[v] = nd; pPrev[v] = u;
         let k = hn.length; hd.push(nd); hn.push(v); while (k > 0) { const pr = (k - 1) >> 1; if (hd[pr] <= nd) break; hd[k] = hd[pr]; hn[k] = hn[pr]; k = pr; } hd[k] = nd; hn[k] = v;
       }
     }
     return null;
+  }
+  let ovAnyVer = -1, ovAnyV = false;
+  function ovAnyCache() { const v = city.roadsVersion || 0; if (v !== ovAnyVer) { ovAnyVer = v; ovAnyV = !!(city.ovp && city.ovp.some(q => q)); } return ovAnyV; }
+  // altura extra da pista de cima do viaduto: H no cruzamento e rampa nas quadras antes e depois
+  const OV_H = 0.44;
+  function ovNearAx(i) { const x = i % W, z = (i / W) | 0; return (z < H - 1 && ovAxisOf(i + W) === 1) || (z > 0 && ovAxisOf(i - W) === 1) || (x < W - 1 && ovAxisOf(i + 1) === 2) || (x > 0 && ovAxisOf(i - 1) === 2); }
+  function ovAxisOf(i) { return city.ovp && i >= 0 && i < N ? city.ovp[i] : 0; }
+  function ovLift(i, u, v, ax) {   // ax: 1 = andando em z, 2 = andando em x
+    if (!ovAnyCache()) return 0;
+    if (ovAxisOf(i) === ax) return OV_H;
+    const x = i % W, z = (i / W) | 0, sm = t => t * t * (3 - 2 * t);
+    if (ax === 1) { if (z < H - 1 && ovAxisOf(i + W) === 1) return OV_H * sm(clamp(v, 0, 1)); if (z > 0 && ovAxisOf(i - W) === 1) return OV_H * sm(clamp(1 - v, 0, 1)); }
+    else { if (x < W - 1 && ovAxisOf(i + 1) === 2) return OV_H * sm(clamp(u, 0, 1)); if (x > 0 && ovAxisOf(i - 1) === 2) return OV_H * sm(clamp(1 - u, 0, 1)); }
+    return 0;
   }
   // carro vindo na direção deste ponto? (pedestre olha antes de atravessar)
   function carComing(x, z) {
@@ -6602,7 +6650,7 @@ const R3 = (function () {
     const d = j - i; return d === 1 ? !(sideCache[i] & 1) : d === -1 ? !(sideCache[j] & 1) : d === W ? !(sideCache[i] & 2) : d === -W ? !(sideCache[j] & 2) : true;
   }
   let junctionCache = null;
-  function isJunction(i) { if (!junctionCache) junctionCache = new Int8Array(N).fill(-1); let v = junctionCache[i]; if (v < 0) { const x = i % W, z = (i / W) | 0; let n = 0; if (x > 0 && vConn(i, i - 1)) n++; if (x < W - 1 && vConn(i, i + 1)) n++; if (z > 0 && vConn(i, i - W)) n++; if (z < H - 1 && vConn(i, i + W)) n++; v = junctionCache[i] = n >= 3 ? 1 : 0; } return v === 1; }
+  function isJunction(i) { if (city.ovp && city.ovp[i]) return false; if (!junctionCache) junctionCache = new Int8Array(N).fill(-1); let v = junctionCache[i]; if (v < 0) { const x = i % W, z = (i / W) | 0; let n = 0; if (x > 0 && vConn(i, i - 1)) n++; if (x < W - 1 && vConn(i, i + 1)) n++; if (z > 0 && vConn(i, i - W)) n++; if (z < H - 1 && vConn(i, i + W)) n++; v = junctionCache[i] = n >= 3 ? 1 : 0; } return v === 1; }
   // semáforos: cruzamentos de 4 ruas ou com avenida; dois tempos (eixo x / eixo z) com amarelo e vermelho geral
   let signalCache = null, sigT = 0, dtSig = 0.016;
   const SIG_PED = 6.4, SIG_G = 4.8, SIG_Y = 1.1, SIG_R = 0.6, SIG_SLOT = SIG_G + SIG_Y + SIG_R, HOLD = 0.23, sigArms = new Map();
@@ -7584,6 +7632,43 @@ const R3 = (function () {
     return railHt[i];
   }
   let trackMesh = null, trackSeen = -1, crossings = [];
+  // viadutos: tabuleiro de concreto da pista de cima, rampas nas quadras vizinhas, pilares e guarda-corpo
+  let ovpMesh = null, ovpSeen = -1;
+  function syncOverpass() {
+    const ver = city.roadsVersion || 0; if (ver === ovpSeen && ovpMesh !== null) return; ovpSeen = ver;
+    if (ovpMesh) { scene.remove(ovpMesh); ovpMesh.geometry.dispose(); ovpMesh = false; }
+    if (!city.ovp || !ovAnyCache()) return;
+    const gb = new GeoBuilder(), ASP = [0.24, 0.25, 0.27], CON = [0.74, 0.73, 0.7], RAIL = [0.85, 0.85, 0.83], LINE = [0.95, 0.85, 0.3], PIL = [0.62, 0.61, 0.58];
+    let n = 0;
+    for (let i = 0; i < N; i++) { const ax = city.ovp[i]; if (!ax || !city.road[i]) continue; n++;
+      const x = i % W, z = (i / W) | 0, g0 = tileY(i), hw = city.road[i] === 2 ? 0.46 : 0.36;
+      // segmentos ao longo do eixo de cima: rampa (quadra anterior), tabuleiro (cruzamento), rampa (quadra seguinte)
+      for (let k = -1; k <= 1; k++) {
+        const segs = 6;
+        for (let q = 0; q < segs; q++) {
+          const s0 = k + q / segs - 0.5, s1 = k + (q + 1) / segs - 0.5;   // posição ao longo do eixo, em quadras, a partir do centro do cruzamento
+          const hA = OV_H * (k === 0 ? 1 : (t => t * t * (3 - 2 * t))(clamp(1 - (Math.abs(s0) - 0.5), 0, 1))), hB = OV_H * (k === 0 ? 1 : (t => t * t * (3 - 2 * t))(clamp(1 - (Math.abs(s1) - 0.5), 0, 1)));
+          const P = (sa, off, y) => ax === 1 ? [x - HW + 0.5 + off, y, z - HH + 0.5 + sa] : [x - HW + 0.5 + sa, y, z - HH + 0.5 + off];
+          const yA = g0 + hA + 0.012, yB = g0 + hB + 0.012;
+          if (hA < 0.01 && hB < 0.01) continue;
+          // pista
+          gb.quadOut(P(s0, -hw, yA), P(s0, hw, yA), P(s1, hw, yB), P(s1, -hw, yB), ASP, 0, 1, 0);
+          // faixa central
+          if (q % 2 === 0) gb.quadOut(P(s0, -0.012, yA + 0.002), P(s0, 0.012, yA + 0.002), P(s1, 0.012, yB + 0.002), P(s1, -0.012, yB + 0.002), LINE, 0, 1, 0);
+          // laterais do tabuleiro (concreto) e guarda-corpo
+          for (const sd of [-1, 1]) { const o = sd * hw, o2 = sd * (hw + 0.035);
+            gb.quadOut(P(s0, o2, yA - 0.07), P(s1, o2, yB - 0.07), P(s1, o2, yB + 0.06), P(s0, o2, yA + 0.06), CON, ax === 1 ? sd : 0, 0, ax === 1 ? 0 : sd);
+            gb.quadOut(P(s0, o, yA - 0.07), P(s0, o2, yA - 0.07), P(s1, o2, yB - 0.07), P(s1, o, yB - 0.07), CON, 0, -1, 0);
+            gb.quadOut(P(s0, o, yA + 0.06), P(s1, o, yB + 0.06), P(s1, o2, yB + 0.06), P(s0, o2, yA + 0.06), RAIL, 0, 1, 0); }
+          // fundo do tabuleiro
+          gb.quadOut(P(s0, hw, yA - 0.07), P(s0, -hw, yA - 0.07), P(s1, -hw, yB - 0.07), P(s1, hw, yB - 0.07), CON, 0, -1, 0);
+        }
+      }
+      // pilares nos cantos do cruzamento (fora da pista de baixo)
+      for (const sa of [-0.5, 0.5]) for (const sd of [-1, 1]) { const cx = x - HW + 0.5 + (ax === 1 ? sd * (hw - 0.05) : sa), cz = z - HH + 0.5 + (ax === 1 ? sa : sd * (hw - 0.05)); solidBox(gb, cx - 0.045, g0, cz - 0.045, cx + 0.045, g0 + OV_H - 0.06, cz + 0.045, PIL); }
+    }
+    if (!n) return; ovpMesh = new THREE.Mesh(gb.build(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })); ovpMesh.castShadow = true; ovpMesh.receiveShadow = true; scene.add(ovpMesh);
+  }
   function syncTracks() {
     const ver = (city.railVer || 0) + ':' + (city.roadsVersion || 0);
     if (ver === trackSeen && trackMesh !== null) return; trackSeen = ver;
@@ -7678,7 +7763,7 @@ const R3 = (function () {
     return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, y: a.y + (b.y - a.y) * t, rot: Math.atan2(b.x - a.x, b.z - a.z) };
   }
   function updateTrains(dt) {
-    if (!city) return; syncTracks();
+    if (!city) return; syncTracks(); syncOverpass();
     const tl = (city.lines || []).filter(l => l.mode === 'train');
     for (let k = trains.length - 1; k >= 0; k--) if (!tl.some(l => l.id === trains[k].lineId)) trains.splice(k, 1);
     let nSt = 0; if (tl.length) for (const b of city.buildings) if (b.kind === 'trainst' && !(b.cons > 0)) nSt++;
@@ -8706,7 +8791,7 @@ const R3 = (function () {
 
   return { init, resize, setCity, setStyle, setShadows, setQuality, frame, pickTile, pickBuilding, toScreen, setCursor, setRect, setOverlay, pan, rotate, zoom, centerOn, getCam, setCam,
     setMode, canStartAt, setInput, addLook, getSpeedKmh, getPlayerTile, takeTravel, capture, getMode: () => mode,
-    setGhost, setCoverage, setTiles, setRain, citExtra, citOf, pickSvc, svcAt: t => { const a = agents.find(a => (t === 'ambul' ? a.spec === 'ambul' || a.type === 'ambul' : a.type === t) && a.px !== undefined); if (!a) return null; tmpV.set(a.px, (a.py || 0) + 0.15, a.pz).project(camera); return { x: (tmpV.x + 1) / 2 * width, y: (1 - tmpV.y) / 2 * height }; }, bagCount: () => bagMesh ? bagMesh.count : 0, bagAt: k => { if (!bagMesh || k >= bagMesh.count) return null; const m = new THREE.Matrix4(); bagMesh.getMatrixAt(k, m); const v = new THREE.Vector3().setFromMatrixPosition(m); const w = v.clone(); v.project(camera); return { x: Math.floor(w.x + HW), z: Math.floor(w.z + HH), sx: (v.x + 1) / 2 * width, sy: (1 - v.y) / 2 * height }; }, stopFollowAg: () => { followAg = null; }, getRain: () => weather.rain, getSnow: () => ({ snowing: !!weather.snowing, cover: snowCover }), setSnowCover: v => { snowCover = v; }, agentCounts: () => ({ vehicles: agents.length, people: peds.length }), triBreak: () => { const m = {}; scene.traverse(o => { if (!o.isMesh || !o.visible) return; const g = o.geometry; const t = (g.index ? g.index.count : (g.attributes.position ? g.attributes.position.count : 0)) / 3 * (o.isInstancedMesh ? o.count : 1); const k = (o.name || o.userData.kind || (o.isInstancedMesh ? 'inst' + (g.index ? g.index.count : g.attributes.position.count) + 'x' + o.count : 'mesh' + (g.index ? g.index.count : g.attributes.position.count))) + (o.castShadow ? '*' : ''); m[k] = (m[k] || 0) + Math.round(t); }); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 15); }, perfInfo: () => ({ lvl: perfLvl, mode: qMode, pr: renderer.getPixelRatio(), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, shadowEvery }), setPerfLevel: l => { perfLvl = l; applyPerf(); }, firstAgent: t => { const a = agents.find(q => q.type === t && q.px !== undefined); return a ? { x: a.px + HW, z: a.pz + HH } : null; }, trainDbg: () => trainMeshes ? [trainMeshes.lb.count, trainMeshes.lb.instanceColor ? Array.from(trainMeshes.lb.instanceColor.array.slice(0, 6)) : null, trainMeshes.lb.material.vertexColors] : null, isSig: i => isSignal(i), hotspots, jamAt: i => { const e = jamEma.get(i) || 0; return Math.round(e * 10) / 10; }, isJunc: i => !!city.road[i] && isJunction(i), sigRule: (t, g) => { SIG_T_RULE = t; SIG_GAP = g; signalCache = null; sigCtl.clear(); }, owViol: () => { let v = 0, n = 0; for (const a of agents) { if (a.state !== 'go' && a.state !== 'return') continue; const i = a.path[a.seg], j = a.path[a.seg + 1]; if (j === undefined) continue; if (city.oneway[i] || city.oneway[j]) { n++; if (owBad(i, j)) v++; } } return { onOw: n, against: v }; }, crossInfo: () => ({ n: crossings.length, shut: [...crossShut] }), trainInfo: () => trains.map(t => ({ line: t.lineId, d: +t.d.toFixed(1), total: +t.rt.total.toFixed(1), wait: +t.wait.toFixed(1) })), agentTypes: () => { const o = {}; for (const a of agents) o[a.type] = (o[a.type] || 0) + 1; return o; }, rideEv: () => Object.assign({ try: rideTry.metro }, rideEv), metroLineOf: (a, b) => { const r = metroLineOf(a, b); return r === false ? false : r ? r.name : null; }, debugZoom: v => { minDist = v; }, carSpots: () => agents.filter(a => a.px !== undefined).map(a => [a.px, a.pz, a.spec]), debugPark: n => { const L = refreshLists(-99); lists = null; for (const pk of L.parks) for (let k = 0; k < (n || 4); k++) { const c = newPed([pk.r, pk.r], 'park', null, pk.b, L.res[0] || null); if (k % 2 && pk.b.kind === 'playground') { c.kid = true; c.size = 0.65; } c.state = 'act'; c.lx = pk.b.x - HW + 0.2 + Math.random() * 0.6; c.lz = pk.b.z - HH + 0.2 + Math.random() * 0.6; c.act = pickActivity(c, pk.b); peds.push(c); } return L.parks.map(p => [p.b.kind, p.b.x, p.b.z]).concat(L.stadiums.map(p => ['stadium', p.b.x, p.b.z])); }, trafficStats: () => { let st = 0, mv = 0, blk = 0; for (const a of agents) { if (a.state === 'wait' || a.state === 'parked') continue; if ((a.v || 0) < 0.05) { st++; if ((a.block || 0) > 2) blk++; } else mv++; } const acts = {}; for (const c of peds) { const k = c.state === 'act' ? c.act.kind : c.state; acts[k] = (acts[k] || 0) + 1; } for (const a of agents) if (a.pass && a.pass.length) acts.onbus = (acts.onbus || 0) + a.pass.length; let ov = 0; const live = agents.filter(a => a.px !== undefined && a.state !== 'arrive' && a.state !== 'curb' && !(a.fadeIn < 0.9)); acts.curb = agents.filter(a => a.state === 'curb').length; acts.cits = citStats(); { const e = entryIdx(), ty = {}; let fromE = 0; for (const a of agents) { const k = a.type + ':' + a.state; ty[k] = (ty[k] || 0) + 1; if (a.state === 'go' && a.path[0] === e) fromE++; } acts.types = ty; acts.fromEntry = fromE; } acts.signals = signals.length; acts.pedHold = peds.filter(c => c.holdT > 0).length; acts.pedCross = peds.filter(c => c.crossK > 0).length; for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) { const a = live[i], o = live[j], dx = o.px - a.px, dz = o.pz - a.pz, hx = Math.sin(a.rotY), hz = Math.cos(a.rotY), al = Math.abs(dx * hx + dz * hz), sd = Math.abs(dx * hz - dz * hx); if (al < (vLen(a) + vLen(o)) / 2 * 0.8 && sd < 0.14) { ov++; (acts.pairs = acts.pairs || []).push([a, o].map(q => `${q.type}/${q.state}/s${q.seg}of${q.path.length}/t${q.t.toFixed(2)}/v${(q.v || 0).toFixed(2)}/g${q.ghost > 0 ? 1 : 0}/f${q.force > 0 ? 1 : 0}/blk${(q.blockAll || 0).toFixed(0)}/L${q.lane}/r${city.road[q.path[q.seg]]}/${q.path[q.seg]}>${q.path[q.seg + 1]}`).join('  |  ')); } } acts.overlaps = ov; acts.why = {}; for (const a of agents) if ((a.v || 0) < 0.05 && a.state !== 'wait' && a.state !== 'parked') acts.why[a.why || '?'] = (acts.why[a.why || '?'] || 0) + 1; acts.ghosts = agents.filter(a => a.ghost > 0).length; acts.lanes = [agents.filter(a => a.lane === 0).length, agents.filter(a => a.lane === 1).length]; const L = lists || {}; acts.withRide = peds.filter(c => c.ride).length; acts.buses = agents.filter(a => a.spec === 'bus').length; acts.stops = (L.busStops || []).length; acts.metros = (L.metros || []).length; acts.long = peds.filter(c => c.path.length > rideMin).length; return { cars: agents.length, moving: mv, stopped: st, blocked: blk, peds: peds.length, acts }; }, poseTest: (side, ped) => { const L = refreshLists(-99); lists = null; let best = null; for (let k = 0; k < 40 && L.res.length > 1; k++) { const p = bfsPath(rnd(L.res).r, rnd(L.jobs.length ? L.jobs : L.res).r); if (!p || p.length < 4) continue; let turns = 0; for (let q = 2; q < p.length; q++) if (p[q] - p[q - 1] !== p[q - 1] - p[q - 2]) turns++; if (!best || turns > best.turns) best = { p, turns }; } if (!best) return null; const c = { path: best.p, seg: 0, t: 0, speed: 1, state: 'go' }; let last = null, maxStep = 0, maxRot = 0, n = 0, minStep = 9; for (;;) { const q = agentPose(c, side, 0.01, !ped); if (q === 'end' || !q || n++ > 20000) break; if (last) { minStep = Math.min(minStep, Math.hypot(q.x - last.x, q.z - last.z)); maxStep = Math.max(maxStep, Math.hypot(q.x - last.x, q.z - last.z)); let dr = Math.abs(q.rot - last.rot); if (dr > Math.PI) dr = 2 * Math.PI - dr; maxRot = Math.max(maxRot, dr); } last = q; } return { turns: best.turns, len: best.p.length, minStep: +minStep.toFixed(4), maxStep: +maxStep.toFixed(4), maxRotDeg: +(maxRot * 57.3).toFixed(1) }; }, debugStep: (dt, n, rm) => { if (rm) rideMin = rm; for (let k = 0; k < n; k++) updateAgents(dt); }, debugPath: (p, n) => { for (let k = 0; k < (n || 3); k++) { const a = addAgent(k % 3 === 2 ? 'truck' : 'car', k % 2 ? p.slice().reverse() : p); if (a) { a.seg = 1 + k; a.t = 0.3; a.fadeIn = 1; } const c = newPed(k % 2 ? p : p.slice().reverse(), 'visit', null, null, null); c.seg = 1 + k; c.t = 0.6; peds.push(c); } updateAgents(0.001); return agents.length + '/' + peds.length; }, hubStep: (dt, n) => { for (let i = 0; i < n; i++) updateHubs(dt, i * dt); return [...hubs.values()].map(h => ({ k: h.kind, phase: h.phase, s: h.s && +h.s.toFixed(1), L: h.L && +h.L.toFixed(1), off: h.off, n: h.pts && h.pts.length, cruise: h.cruise, x: h.x, z: h.z, ox: h.ox, oz: h.oz, wd: h.x !== undefined && city.terrain[Math.floor(h.z + HH) * W + Math.floor(h.x + HW)], wo: h.ox !== undefined && city.terrain[Math.floor(h.oz + HH) * W + Math.floor(h.ox + HW)], TW: Sim.T.WATER })); }, pickCit, citInfo, followCit, citStats, sigSpots: () => signals.map(g => [g.x, g.z]), fireworks, pedSpots: () => peds.filter(c => c.px !== undefined).map(c => [c.px, c.pz]), debugBike: (p, n) => { for (let k = 0; k < n; k++) { const c = newPed(k % 2 ? p.slice().reverse() : p, 'visit', null, null, null); c.bike = new THREE.Color(rnd(BIKES)); c.speed *= 2.6; c.lat = 0.465; c.seg = k % (p.length - 2); c.t = 0.5; peds.push(c); } return peds.length; }, heliSpots: () => helis.map(h => [+h.x.toFixed(2), +h.y.toFixed(2), +h.z.toFixed(2), h.phase]), heliPads: () => { const o = []; for (const [, m] of bmeta) if (m && m.pads) o.push(...m.pads); return o; }, debugHeli: (n, adv) => { for (let k = 0; k < (n || 1); k++) updateHelis(0.016, true); for (let k = 0; k < (adv || 0); k++) updateHelis(0.05); return helis.map(h => [+h.x.toFixed(1), +h.y.toFixed(2), +h.z.toFixed(1), h.phase, h.pad.kind]); }, festInfo: () => ({ carts: [...carts.values()].map(c => [+c.g.position.x.toFixed(2), +c.g.position.z.toFixed(2), c.open]), lights: xmasPts.length, xmas: xmasOn }), citDebug: () => { const o = { log: citLog, n: cits.length, purp: {}, like: {}, at: {} }; for (const c of cits) { o.like[c.like] = (o.like[c.like] || 0) + 1; o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] = (o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] || 0) + 1; } o.tod = +tod.toFixed(2); o.day = dayN; return o; }, setHoodMark, setRoutes, showLines, setStopMarks, stopsLinked, lineStats, stopStats, busInfo: () => agents.filter(a => a.spec === 'bus').map(a => ({ line: a.lineId || 0, li: a.li, pass: (a.pass || []).length, st: a.state })), debugCarPath: (a, b) => { const p = carPath(a, b); return p ? p.map(t => [t % W, (t / W) | 0]) : null; }, whyDump: () => { const o = {}; for (const a of agents) { if ((a.v || 0) >= 0.05 || (a.state !== 'go' && a.state !== 'return')) continue; const B = a.path[a.seg + 1], k = (a.why || '-') + (B !== undefined && isSignal(B) ? '@sig' + sigState(B, a.path[a.seg]) : '') + ':q' + (a.qd || 0); o[k] = (o[k] || 0) + 1; } return o; }, sigDump: () => [...sigCtl.values()].map(c => ({ q: (sigClu.get(c.key) || { groups: [] }).groups.map(g => g.map(k => { const l = laneMap.get(c.arms[2 * k] * N + c.arms[2 * k + 1]); return l ? l.length : 0; }).join('+')).join(' | '), k: c.key, ph: c.ph, cur: c.cur, el: +(sigT - c.t0).toFixed(1), gap: +(c.gapT || 0).toFixed(1), n: (sigClu.get(c.key) || {}).groups ? sigClu.get(c.key).groups.length : -1, cars: c.cars, pw: +(sigT - (pedWant.get(c.key) || -99)).toFixed(1) })), bikeSpots: () => peds.filter(c => c.bike && c.px !== undefined).map(c => [c.px, c.pz, c.state]),
+    setGhost, setCoverage, setTiles, setRain, citExtra, citOf, pickSvc, ovTest: (a, b) => carPath(a, b), ovLiftAt: (i, ax) => ovLift(i, 0.5, 0.5, ax), svcAt: t => { const a = agents.find(a => (t === 'ambul' ? a.spec === 'ambul' || a.type === 'ambul' : a.type === t) && a.px !== undefined); if (!a) return null; tmpV.set(a.px, (a.py || 0) + 0.15, a.pz).project(camera); return { x: (tmpV.x + 1) / 2 * width, y: (1 - tmpV.y) / 2 * height }; }, bagCount: () => bagMesh ? bagMesh.count : 0, bagAt: k => { if (!bagMesh || k >= bagMesh.count) return null; const m = new THREE.Matrix4(); bagMesh.getMatrixAt(k, m); const v = new THREE.Vector3().setFromMatrixPosition(m); const w = v.clone(); v.project(camera); return { x: Math.floor(w.x + HW), z: Math.floor(w.z + HH), sx: (v.x + 1) / 2 * width, sy: (1 - v.y) / 2 * height }; }, stopFollowAg: () => { followAg = null; }, getRain: () => weather.rain, getSnow: () => ({ snowing: !!weather.snowing, cover: snowCover }), setSnowCover: v => { snowCover = v; }, agentCounts: () => ({ vehicles: agents.length, people: peds.length }), triBreak: () => { const m = {}; scene.traverse(o => { if (!o.isMesh || !o.visible) return; const g = o.geometry; const t = (g.index ? g.index.count : (g.attributes.position ? g.attributes.position.count : 0)) / 3 * (o.isInstancedMesh ? o.count : 1); const k = (o.name || o.userData.kind || (o.isInstancedMesh ? 'inst' + (g.index ? g.index.count : g.attributes.position.count) + 'x' + o.count : 'mesh' + (g.index ? g.index.count : g.attributes.position.count))) + (o.castShadow ? '*' : ''); m[k] = (m[k] || 0) + Math.round(t); }); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 15); }, perfInfo: () => ({ lvl: perfLvl, mode: qMode, pr: renderer.getPixelRatio(), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, shadowEvery }), setPerfLevel: l => { perfLvl = l; applyPerf(); }, firstAgent: t => { const a = agents.find(q => q.type === t && q.px !== undefined); return a ? { x: a.px + HW, z: a.pz + HH } : null; }, trainDbg: () => trainMeshes ? [trainMeshes.lb.count, trainMeshes.lb.instanceColor ? Array.from(trainMeshes.lb.instanceColor.array.slice(0, 6)) : null, trainMeshes.lb.material.vertexColors] : null, isSig: i => isSignal(i), hotspots, jamAt: i => { const e = jamEma.get(i) || 0; return Math.round(e * 10) / 10; }, isJunc: i => !!city.road[i] && isJunction(i), sigRule: (t, g) => { SIG_T_RULE = t; SIG_GAP = g; signalCache = null; sigCtl.clear(); }, owViol: () => { let v = 0, n = 0; for (const a of agents) { if (a.state !== 'go' && a.state !== 'return') continue; const i = a.path[a.seg], j = a.path[a.seg + 1]; if (j === undefined) continue; if (city.oneway[i] || city.oneway[j]) { n++; if (owBad(i, j)) v++; } } return { onOw: n, against: v }; }, crossInfo: () => ({ n: crossings.length, shut: [...crossShut] }), trainInfo: () => trains.map(t => ({ line: t.lineId, d: +t.d.toFixed(1), total: +t.rt.total.toFixed(1), wait: +t.wait.toFixed(1) })), agentTypes: () => { const o = {}; for (const a of agents) o[a.type] = (o[a.type] || 0) + 1; return o; }, rideEv: () => Object.assign({ try: rideTry.metro }, rideEv), metroLineOf: (a, b) => { const r = metroLineOf(a, b); return r === false ? false : r ? r.name : null; }, debugZoom: v => { minDist = v; }, carSpots: () => agents.filter(a => a.px !== undefined).map(a => [a.px, a.pz, a.spec]), debugPark: n => { const L = refreshLists(-99); lists = null; for (const pk of L.parks) for (let k = 0; k < (n || 4); k++) { const c = newPed([pk.r, pk.r], 'park', null, pk.b, L.res[0] || null); if (k % 2 && pk.b.kind === 'playground') { c.kid = true; c.size = 0.65; } c.state = 'act'; c.lx = pk.b.x - HW + 0.2 + Math.random() * 0.6; c.lz = pk.b.z - HH + 0.2 + Math.random() * 0.6; c.act = pickActivity(c, pk.b); peds.push(c); } return L.parks.map(p => [p.b.kind, p.b.x, p.b.z]).concat(L.stadiums.map(p => ['stadium', p.b.x, p.b.z])); }, trafficStats: () => { let st = 0, mv = 0, blk = 0; for (const a of agents) { if (a.state === 'wait' || a.state === 'parked') continue; if ((a.v || 0) < 0.05) { st++; if ((a.block || 0) > 2) blk++; } else mv++; } const acts = {}; for (const c of peds) { const k = c.state === 'act' ? c.act.kind : c.state; acts[k] = (acts[k] || 0) + 1; } for (const a of agents) if (a.pass && a.pass.length) acts.onbus = (acts.onbus || 0) + a.pass.length; let ov = 0; const live = agents.filter(a => a.px !== undefined && a.state !== 'arrive' && a.state !== 'curb' && !(a.fadeIn < 0.9)); acts.curb = agents.filter(a => a.state === 'curb').length; acts.cits = citStats(); { const e = entryIdx(), ty = {}; let fromE = 0; for (const a of agents) { const k = a.type + ':' + a.state; ty[k] = (ty[k] || 0) + 1; if (a.state === 'go' && a.path[0] === e) fromE++; } acts.types = ty; acts.fromEntry = fromE; } acts.signals = signals.length; acts.pedHold = peds.filter(c => c.holdT > 0).length; acts.pedCross = peds.filter(c => c.crossK > 0).length; for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) { const a = live[i], o = live[j], dx = o.px - a.px, dz = o.pz - a.pz, hx = Math.sin(a.rotY), hz = Math.cos(a.rotY), al = Math.abs(dx * hx + dz * hz), sd = Math.abs(dx * hz - dz * hx); if (al < (vLen(a) + vLen(o)) / 2 * 0.8 && sd < 0.14) { ov++; (acts.pairs = acts.pairs || []).push([a, o].map(q => `${q.type}/${q.state}/s${q.seg}of${q.path.length}/t${q.t.toFixed(2)}/v${(q.v || 0).toFixed(2)}/g${q.ghost > 0 ? 1 : 0}/f${q.force > 0 ? 1 : 0}/blk${(q.blockAll || 0).toFixed(0)}/L${q.lane}/r${city.road[q.path[q.seg]]}/${q.path[q.seg]}>${q.path[q.seg + 1]}`).join('  |  ')); } } acts.overlaps = ov; acts.why = {}; for (const a of agents) if ((a.v || 0) < 0.05 && a.state !== 'wait' && a.state !== 'parked') acts.why[a.why || '?'] = (acts.why[a.why || '?'] || 0) + 1; acts.ghosts = agents.filter(a => a.ghost > 0).length; acts.lanes = [agents.filter(a => a.lane === 0).length, agents.filter(a => a.lane === 1).length]; const L = lists || {}; acts.withRide = peds.filter(c => c.ride).length; acts.buses = agents.filter(a => a.spec === 'bus').length; acts.stops = (L.busStops || []).length; acts.metros = (L.metros || []).length; acts.long = peds.filter(c => c.path.length > rideMin).length; return { cars: agents.length, moving: mv, stopped: st, blocked: blk, peds: peds.length, acts }; }, poseTest: (side, ped) => { const L = refreshLists(-99); lists = null; let best = null; for (let k = 0; k < 40 && L.res.length > 1; k++) { const p = bfsPath(rnd(L.res).r, rnd(L.jobs.length ? L.jobs : L.res).r); if (!p || p.length < 4) continue; let turns = 0; for (let q = 2; q < p.length; q++) if (p[q] - p[q - 1] !== p[q - 1] - p[q - 2]) turns++; if (!best || turns > best.turns) best = { p, turns }; } if (!best) return null; const c = { path: best.p, seg: 0, t: 0, speed: 1, state: 'go' }; let last = null, maxStep = 0, maxRot = 0, n = 0, minStep = 9; for (;;) { const q = agentPose(c, side, 0.01, !ped); if (q === 'end' || !q || n++ > 20000) break; if (last) { minStep = Math.min(minStep, Math.hypot(q.x - last.x, q.z - last.z)); maxStep = Math.max(maxStep, Math.hypot(q.x - last.x, q.z - last.z)); let dr = Math.abs(q.rot - last.rot); if (dr > Math.PI) dr = 2 * Math.PI - dr; maxRot = Math.max(maxRot, dr); } last = q; } return { turns: best.turns, len: best.p.length, minStep: +minStep.toFixed(4), maxStep: +maxStep.toFixed(4), maxRotDeg: +(maxRot * 57.3).toFixed(1) }; }, debugStep: (dt, n, rm) => { if (rm) rideMin = rm; for (let k = 0; k < n; k++) updateAgents(dt); }, debugPath: (p, n) => { for (let k = 0; k < (n || 3); k++) { const a = addAgent(k % 3 === 2 ? 'truck' : 'car', k % 2 ? p.slice().reverse() : p); if (a) { a.seg = 1 + k; a.t = 0.3; a.fadeIn = 1; } const c = newPed(k % 2 ? p : p.slice().reverse(), 'visit', null, null, null); c.seg = 1 + k; c.t = 0.6; peds.push(c); } updateAgents(0.001); return agents.length + '/' + peds.length; }, hubStep: (dt, n) => { for (let i = 0; i < n; i++) updateHubs(dt, i * dt); return [...hubs.values()].map(h => ({ k: h.kind, phase: h.phase, s: h.s && +h.s.toFixed(1), L: h.L && +h.L.toFixed(1), off: h.off, n: h.pts && h.pts.length, cruise: h.cruise, x: h.x, z: h.z, ox: h.ox, oz: h.oz, wd: h.x !== undefined && city.terrain[Math.floor(h.z + HH) * W + Math.floor(h.x + HW)], wo: h.ox !== undefined && city.terrain[Math.floor(h.oz + HH) * W + Math.floor(h.ox + HW)], TW: Sim.T.WATER })); }, pickCit, citInfo, followCit, citStats, sigSpots: () => signals.map(g => [g.x, g.z]), fireworks, pedSpots: () => peds.filter(c => c.px !== undefined).map(c => [c.px, c.pz]), debugBike: (p, n) => { for (let k = 0; k < n; k++) { const c = newPed(k % 2 ? p.slice().reverse() : p, 'visit', null, null, null); c.bike = new THREE.Color(rnd(BIKES)); c.speed *= 2.6; c.lat = 0.465; c.seg = k % (p.length - 2); c.t = 0.5; peds.push(c); } return peds.length; }, heliSpots: () => helis.map(h => [+h.x.toFixed(2), +h.y.toFixed(2), +h.z.toFixed(2), h.phase]), heliPads: () => { const o = []; for (const [, m] of bmeta) if (m && m.pads) o.push(...m.pads); return o; }, debugHeli: (n, adv) => { for (let k = 0; k < (n || 1); k++) updateHelis(0.016, true); for (let k = 0; k < (adv || 0); k++) updateHelis(0.05); return helis.map(h => [+h.x.toFixed(1), +h.y.toFixed(2), +h.z.toFixed(1), h.phase, h.pad.kind]); }, festInfo: () => ({ carts: [...carts.values()].map(c => [+c.g.position.x.toFixed(2), +c.g.position.z.toFixed(2), c.open]), lights: xmasPts.length, xmas: xmasOn }), citDebug: () => { const o = { log: citLog, n: cits.length, purp: {}, like: {}, at: {} }; for (const c of cits) { o.like[c.like] = (o.like[c.like] || 0) + 1; o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] = (o.at[c.st === 'go' ? 'go:' + (c.purp || '?') : c.at === c.home ? 'casa' : c.at === c.work ? 'trab' : 'fora:' + (c.purp || '?')] || 0) + 1; } o.tod = +tod.toFixed(2); o.day = dayN; return o; }, setHoodMark, setRoutes, showLines, setStopMarks, stopsLinked, lineStats, stopStats, busInfo: () => agents.filter(a => a.spec === 'bus').map(a => ({ line: a.lineId || 0, li: a.li, pass: (a.pass || []).length, st: a.state })), debugCarPath: (a, b) => { const p = carPath(a, b); return p ? p.map(t => [t % W, (t / W) | 0]) : null; }, whyDump: () => { const o = {}; for (const a of agents) { if ((a.v || 0) >= 0.05 || (a.state !== 'go' && a.state !== 'return')) continue; const B = a.path[a.seg + 1], k = (a.why || '-') + (B !== undefined && isSignal(B) ? '@sig' + sigState(B, a.path[a.seg]) : '') + ':q' + (a.qd || 0); o[k] = (o[k] || 0) + 1; } return o; }, sigDump: () => [...sigCtl.values()].map(c => ({ q: (sigClu.get(c.key) || { groups: [] }).groups.map(g => g.map(k => { const l = laneMap.get(c.arms[2 * k] * N + c.arms[2 * k + 1]); return l ? l.length : 0; }).join('+')).join(' | '), k: c.key, ph: c.ph, cur: c.cur, el: +(sigT - c.t0).toFixed(1), gap: +(c.gapT || 0).toFixed(1), n: (sigClu.get(c.key) || {}).groups ? sigClu.get(c.key).groups.length : -1, cars: c.cars, pw: +(sigT - (pedWant.get(c.key) || -99)).toFixed(1) })), bikeSpots: () => peds.filter(c => c.bike && c.px !== undefined).map(c => [c.px, c.pz, c.state]),
     trafDiag: reset => { const o = { n: 0, stuck: 0, why: {}, kinds: {}, ctx: {}, ev: Object.assign({}, tEv), sigAdj: 0 };
       for (let i = 0; i < N; i++) if (isSignal(i)) { const x = i % W; for (const j of [i + 1, i + W]) if (j < N && (j !== i + 1 || x < W - 1) && isSignal(j) && city.roadConn(i, j)) o.sigAdj++; }
       for (const a of agents) { if (a.state !== 'go' && a.state !== 'return') continue; o.n++; if ((a.v || 0) >= 0.05 || (a.blockAll || 0) < 6) continue; o.stuck++;
@@ -9019,7 +9104,7 @@ const Snd = (function () {
   const CATS = [
     { id: 'hand', ic: '✋', lb: 'Mover', tools: [] },
     { id: 'demolish', ic: '🚜', lb: 'Demolir', tools: ['bulldoze'] },
-    { id: 'roads', ic: '🛣️', lb: 'Ruas', tools: ['road', 'avenue', 'rail', 'oneway', 'signal', 'rbt', 'bulldoze'] },
+    { id: 'roads', ic: '🛣️', lb: 'Ruas', tools: ['road', 'avenue', 'rail', 'oneway', 'signal', 'rbt', 'overpass', 'bulldoze'] },
     { id: 'zones', ic: '🏘️', lb: 'Zonas', tools: ['zoneR', 'zoneRH', 'zoneC', 'zoneCH', 'zoneO', 'zoneI'] },
     { id: 'energy', ic: '⚡', lb: 'Energia', tools: ['wind', 'solar', 'coal', 'water'] },
     { id: 'services', ic: '🏛️', lb: 'Serviços', tools: ['police', 'fire', 'shelter', 'school', 'library', 'highschool', 'hospital', 'university', 'bus', 'busline', 'tramline', 'metro', 'metroline', 'trainst', 'trainline', 'port', 'cruise', 'airport', 'landfill', 'recycling', 'cemetery', 'cargo'] },
@@ -9039,6 +9124,7 @@ const Snd = (function () {
     metroline: { ic: '🚇', lb: 'Linha de metrô', cost: 3000, hint: 'Toque nas estações de metrô na ordem e, para fechar, de novo na primeira ($3000 a linha, mais manutenção por trem). Com linhas, o metrô só leva gente entre estações da mesma linha; mais trens = menos espera.' },
     oneway: { ic: '⬆️', lb: 'Mão única', cost: 5, hint: 'Toque no começo do trecho e depois no fim: os carros só andam nesse sentido ($5 por quadra). Cruzamentos ficam de fora. Repita no mesmo trecho e sentido para voltar a mão dupla.' },
     signal: { ic: '🚦', lb: 'Semáforo', cost: 150, hint: 'Toque num cruzamento para escolher: Automático (o jogo decide) → Com semáforo ($150) → Sem semáforo (quem chega espera a vez) → Automático. Dica: rua lateral pequena saindo numa rua cheia flui melhor sem; cruzamento de duas ruas cheias, com.' },
+    overpass: { ic: '🌉', lb: 'Viaduto', cost: 2500, hint: 'Toque num cruzamento de 4 ruas: uma rua passa por cima da outra ($2.500). Ninguém para, mas ali não dá para virar. Precisa de uma quadra reta antes e depois para as rampas. Toque de novo para trocar qual passa por cima, e de novo para tirar.' },
     rbt: { ic: '⭕', lb: 'Rotatória', cost: 300, hint: 'Toque num cruzamento para trocar o semáforo por uma rotatória ($300): ninguém espera sinal, cada um entra quando dá. Toque de novo para tirar.' },
     bulldoze: { ic: '🚜', lb: 'Demolir', cost: 3, hint: 'Toque num prédio para derrubar na hora (prédio de casa, loja ou indústria sai junto com a zona; errou? ↶ Desfazer). Rua e trilho: toque e toque de novo; ou marque uma área com dois cantos. Zonas vazias saem de graça.' },
     zoneR: { ic: '🏠', lb: 'Casas', cost: 4, hint: 'Baixa densidade: só casas. Toque nos dois cantos da área e de novo no último para zonear ($4 por quadra). Precisa de rua, energia e água por perto.' },
@@ -9493,6 +9579,7 @@ const Snd = (function () {
       toast(dr.length === 1 ? 'Primeiro ponto. Agora toque nos próximos, na ordem.' : `${dr.length} pontos. Toque no primeiro de novo para fechar a linha.`, 'info', 2500); return;
     }
     if (tool === 'signal') { const r = c.setSignalMode(x, z); if (!r.ok) toast(r.reason, 'warn'); else { sfx(r.mode === 2 ? 'demolish' : 'build'); toast(['🚦 Automático: o jogo decide se tem semáforo aqui.', '🚦 Com semáforo sempre.', '🚦 Sem semáforo: quem chega espera a vez.'][r.mode], 'info', 2500); state.dbDirty = true; } return; }
+    if (tool === 'overpass') { const r = withUndo('Viaduto', () => c.setOverpass(x, z)); if (!r.ok) toast(r.reason, 'warn'); else { sfx(r.mode ? 'build' : 'demolish'); toast(r.mode === 1 ? '🌉 Viaduto: a rua norte–sul passa por cima.' : r.mode === 2 ? '🌉 Viaduto: a rua leste–oeste passa por cima.' : 'Viaduto removido.', 'info', 2500); state.dbDirty = true; } return; }
     if (tool === 'rbt') { const r = c.toggleRbt(x, z); if (!r.ok) toast(r.reason, 'warn'); else { sfx(r.on ? 'build' : 'demolish'); toast(r.on ? 'Rotatória pronta: o semáforo saiu daqui.' : 'Rotatória removida.', 'info', 2500); state.dbDirty = true; } return; }
     if (tool === 'oneway') {
       if (!state.owStart) { if (!c.road[c.idx(x, z)]) { toast('Comece numa rua.', 'warn'); return; } state.owStart = { x, z }; R3.setCursor && 0; toast('Agora toque no fim do trecho (na mesma fileira ou coluna).', 'info', 3000); sfx('click'); return; }
