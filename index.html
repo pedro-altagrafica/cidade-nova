@@ -405,7 +405,7 @@ const Sim = (function () {
   const ZK = ['', 'R', 'C', 'I', 'C'];   // escritórios (4) crescem como comércio marcado b.office
   const MONTH_STEPS = 10;
   const GROWTH_P = 0.065;
-  const COV_KINDS = ['police', 'fire', 'school', 'university', 'hospital', 'park', 'bus', 'metro', 'garbage', 'stadium', 'parking', 'cargo'];
+  const COV_KINDS = ['police', 'fire', 'school', 'highschool', 'library', 'university', 'hospital', 'park', 'bus', 'metro', 'garbage', 'stadium', 'parking', 'cargo'];
 
   const ROADS = {
     1: { name: 'Rua', cost: 10, upkeep: 1, cap: 100, bridge: 60 },
@@ -490,7 +490,9 @@ const Sim = (function () {
     // serviços
     police:   { name: 'Polícia',           cost: 1200,  upkeep: 100, size: 1, cat: 'services', cov: 'police',     radius: 9,  needRoad: true, unlock: 50,  desc: 'Reduz a criminalidade e deixa moradores e lojas mais seguros.' },
     fire:     { name: 'Bombeiros',         cost: 1200,  upkeep: 100, size: 1, cat: 'services', cov: 'fire',       radius: 9,  needRoad: true, unlock: 50,  desc: 'Evita e apaga incêndios. Essencial perto da indústria.' },
-    school:   { name: 'Escola',            cost: 2200,  upkeep: 180, size: 2, cat: 'services', cov: 'school',     radius: 11, needRoad: true, unlock: 400,  desc: 'Educação: moradores mais felizes e prédios que evoluem.' },
+    school:   { name: 'Escola fundamental', cost: 2200,  upkeep: 180, size: 2, cat: 'services', cov: 'school',     radius: 11, needRoad: true, unlock: 400,  desc: 'Ensino fundamental: o primeiro nível de educação. Moradores mais felizes e prédios que evoluem.' },
+    highschool:{ name: 'Ensino médio',     cost: 3500,  upkeep: 260, size: 2, cat: 'services', cov: 'highschool', radius: 14, needRoad: true, unlock: 1200, desc: 'Segundo nível de educação: mais educação e felicidade, e gente preparada para os escritórios.' },
+    library:  { name: 'Biblioteca',        cost: 1200,  upkeep: 60,  size: 1, cat: 'services', cov: 'library',    radius: 9,  needRoad: true, unlock: 700,  desc: 'Leitura e estudo para todas as idades: um pouco mais de educação e de felicidade.' },
     hospital: { name: 'Hospital',          cost: 3200,  upkeep: 260, size: 2, cat: 'services', cov: 'hospital',   radius: 12, needRoad: true, unlock: 1000, desc: 'Saúde para toda a região.' },
     university:{ name: 'Universidade',     cost: 5000,  upkeep: 350, size: 2, cat: 'services', cov: 'university', radius: 16, needRoad: true, unlock: 2000, desc: 'Libera torres comerciais e indústria de alta tecnologia.' },
     bus:      { name: 'Ponto de ônibus',   cost: 400,   upkeep: 30,  size: 1, cat: 'services', cov: 'bus',        radius: 7,  needRoad: true, unlock: 300,  desc: 'Tira carros das ruas num raio de 7 quadras.' },
@@ -520,7 +522,7 @@ const Sim = (function () {
   };
   // ampliação: construções iguais encostadas e alinhadas viram um complexo (retângulo de até [largura, fundo] unidades),
   // com alcance maior, atendimento mais forte, manutenção menor e, nas usinas, mais produção
-  const COMBO = { police: [4, 3], fire: [4, 3], parking: [4, 3], school: [3, 2], hospital: [3, 2], university: [3, 2], bus: [4, 2], metro: [3, 2], landfill: [3, 2], recycling: [3, 2], cemetery: [4, 3],
+  const COMBO = { police: [4, 3], fire: [4, 3], parking: [4, 3], school: [3, 2], highschool: [3, 2], hospital: [3, 2], university: [3, 2], bus: [4, 2], metro: [3, 2], landfill: [3, 2], recycling: [3, 2], cemetery: [4, 3],
     park: [4, 4], plaza: [4, 4], garden: [4, 4], playground: [3, 3], fountain: [3, 3], solar: [3, 3], water: [4, 3], wind: [4, 4], coal: [3, 2], amusement: [2, 2], promenade: [12, 12] };
   // limite das construções especiais: cresce com a população (um a mais a cada `per` habitantes)
   const maxOf = (kind, pop) => { const d = DEFS[kind]; if (!d || !d.max) return Infinity; return Math.max(d.max, d.per ? Math.floor((pop || 0) / d.per) : 0); };
@@ -629,7 +631,7 @@ const Sim = (function () {
   };
   const BUDGET_AREAS = {
     saude: { ic: '🏥', name: 'Saúde', kinds: ['hospital'] },
-    educacao: { ic: '🎓', name: 'Educação', kinds: ['school', 'university'] },
+    educacao: { ic: '🎓', name: 'Educação', kinds: ['school', 'highschool', 'library', 'university'] },
     seguranca: { ic: '👮', name: 'Segurança', kinds: ['police', 'fire'] },
     lixo: { ic: '🗑️', name: 'Lixo', kinds: ['landfill', 'recycling'] },
     transporte: { ic: '🚌', name: 'Transporte', kinds: ['bus', 'metro'] },
@@ -656,6 +658,7 @@ const Sim = (function () {
     { id: 'm2', title: 'Ordem e segurança', desc: 'Construa uma delegacia de polícia e um quartel de bombeiros.', reward: 3000, check: c => ({ cur: (cnt(c, 'police') ? 1 : 0) + (cnt(c, 'fire') ? 1 : 0), goal: 2, unit: 'de 2' }) },
     { id: 'm3', title: 'Cidade pequena', desc: 'Chegue a 500 habitantes.', reward: 4500, check: c => ({ cur: c.stats.pop, goal: 500, unit: 'habitantes' }) },
     { id: 'm4', title: 'Hora da escola', desc: 'Construa uma escola e alcance 30% de educação.', reward: 4500, check: c => ({ cur: Math.round(c.stats.education * 100), goal: 30, unit: '% de educação', ok: cnt(c, 'school') > 0 && c.stats.education >= 0.3 }) },
+    { id: 'm4b', title: 'Formatura', desc: 'Construa um ensino médio e chegue a 50% de educação.', reward: 6000, check: c => ({ cur: Math.round(c.stats.education * 100), goal: 50, unit: '% de educação', ok: cnt(c, 'highschool') > 0 && c.stats.education >= 0.5 }) },
     { id: 'm5', title: 'Pé na estrada', desc: 'Construa 10 quadras de avenida.', reward: 3000, check: c => ({ cur: c.stats.avenues, goal: 10, unit: 'quadras' }) },
     { id: 'm6', title: 'Mais terra', desc: 'Compre um terreno novo (categoria Terreno).', reward: 6000, check: c => ({ cur: c.counters.parcels, goal: 1, unit: 'terreno' }) },
     { id: 'm7', title: 'Ponte', desc: 'Construa uma ponte: desenhe uma rua sobre a água.', reward: 4500, check: c => ({ cur: c.stats.bridges, goal: 1, unit: 'ponte' }) },
@@ -1393,7 +1396,7 @@ const Sim = (function () {
         let v = 0.25;
         const wd = this.waterDist[i];
         if (wd <= 3) v += 0.3 * (1 - wd / 4);
-        v += this.cov.park[i] * 0.3 + this.cov.school[i] * 0.12 + this.cov.hospital[i] * 0.1 + this.cov.police[i] * 0.08 + this.cov.metro[i] * 0.1 + this.cov.university[i] * 0.08 + this.cov.stadium[i] * 0.05;
+        v += this.cov.park[i] * 0.3 + this.cov.school[i] * 0.12 + this.cov.highschool[i] * 0.08 + this.cov.library[i] * 0.05 + this.cov.hospital[i] * 0.1 + this.cov.police[i] * 0.08 + this.cov.metro[i] * 0.1 + this.cov.university[i] * 0.08 + this.cov.stadium[i] * 0.05;
         v -= this.pollution[i] * 0.6 + this.trafficNear[i] * 0.15 + this.cov.parking[i] * 0.05;
         if (this.indNear[i]) v -= 0.15;
         if (this.terrain[i] === T.FOREST) v += 0.05;
@@ -1498,7 +1501,7 @@ const Sim = (function () {
       const garbage = -clamp((s.pop - 300) / 700, 0, 1) * (1 - cv('garbage')) * (this.policies.recycle ? 0.5 : 1);
       if (b.kind === 'R') {
         add('Polícia', cv('police') * 12); add('Bombeiros', cv('fire') * 8); add('Escola', cv('school') * 14); add('Hospital', cv('hospital') * 14);
-        add('Universidade', cv('university') * 6); add('Parques', cv('park') * 12); add('Estádio', cv('stadium') * 8); add('Ônibus', cv('bus') * 3); add('Metrô', cv('metro') * 6);
+        add('Universidade', cv('university') * 6); add('Ensino médio', cv('highschool') * 8); add('Biblioteca', cv('library') * 5); add('Parques', cv('park') * 12); add('Estádio', cv('stadium') * 8); add('Ônibus', cv('bus') * 3); add('Metrô', cv('metro') * 6);
         add('Poluição', -pol * 35); add('Impostos', taxF); add('Desemprego', -s.unemp * 20); add('Trânsito', -traf * 16); add('Criminalidade', -crime * 12 * (this.hoodLaw(b, 'seguro') ? 0.6 : 1)); add('Lixo', garbage * 10);
         if (this.waterDist[i] <= 2) add('Vista para a água', 5);
         if (s.pop >= 500 && this.isUnlocked('school') && cv('school') < 0.05) add('Sem escola por perto', -7);
@@ -1577,13 +1580,13 @@ const Sim = (function () {
           if (denseLeft <= 0) return false;
           if (s.pop < (to === 2 ? 300 : 1500)) return false;
           if (this.dOf(b) < (to === 2 ? 0.08 : 0.15)) return false;
-          if (b.kind === 'R' && to === 3 && this.cov.school[this.idx(b.x, b.z)] < 0.15) return false;   // torre só com escola por perto
+          if (b.kind === 'R' && to === 3 && this.cov.school[this.idx(b.x, b.z)] < 0.15 && this.cov.highschool[this.idx(b.x, b.z)] < 0.15) return false;   // torre só com escola por perto
           return true;
         }
         if (upLeft <= 0 || tot < 6) return false;
         if (s.pop < (to === 2 ? 450 : 2600)) return false;                               // porte da cidade
         if (this.dOf(b) < (to === 2 ? 0.2 : 0.28)) return false;                  // procura forte de verdade
-        if (b.kind === 'R' && this.cov.school[this.idx(b.x, b.z)] < 0.15) return false;     // família só sobe de prédio com escola por perto
+        if (b.kind === 'R' && this.cov.school[this.idx(b.x, b.z)] < 0.15 && this.cov.highschool[this.idx(b.x, b.z)] < 0.15) return false;     // família só sobe de prédio com escola por perto
         if (d.free > Math.max(1, tot * 0.06)) return false;                               // ainda há lote vazio: constrói casa antes
         const share = to === 2 ? clamp((s.pop - 450) / 5000, 0.06, 0.55) : clamp((s.pop - 2600) / 14000, 0.03, 0.28);
         if ((to === 2 ? d.n[1] + d.n[2] : d.n[2]) >= Math.ceil(tot * share)) return false; // pirâmide: poucas torres, alguns prédios, muitas casas
@@ -1715,7 +1718,7 @@ const Sim = (function () {
     computeStats() {
       const s = this.stats;
       let pop = 0, jobsFilled = 0, jobsCap = 0, cCap = 0;
-      let hR = 0, wR = 0, hC = 0, nC = 0, hI = 0, nI = 0, abandoned = 0, edu = 0, hl = 0, crime = 0, nZ = 0, deco = 0, building = 0;
+      let hR = 0, wR = 0, hC = 0, nC = 0, hI = 0, nI = 0, abandoned = 0, edu = 0, eF = 0, eM = 0, eU = 0, hl = 0, crime = 0, nZ = 0, deco = 0, building = 0;
       s.counts = { R: 0, C: 0, I: 0 }; s.levels = { R: [0, 0, 0], C: [0, 0, 0], I: [0, 0, 0] };
       for (const b of this.buildings) {
         const zs = ZSTAT[b.kind];
@@ -1727,7 +1730,7 @@ const Sim = (function () {
         const cap = zs.cap[b.cons > 0 && b.level > 1 ? b.level - 2 : b.level - 1] * AM(b), i = this.idx(b.x, b.z);
         if (b.kind === 'R') {
           const p = cap * b.occ; pop += p; hR += b.happy * (p + 1); wR += p + 1;
-          edu += p * clamp(0.85 * this.cov.school[i] + 0.6 * this.cov.university[i], 0, 1); hl += p * this.cov.hospital[i];
+          edu += p * clamp(0.85 * this.cov.school[i] + 0.45 * this.cov.highschool[i] + 0.6 * this.cov.university[i] + 0.2 * this.cov.library[i], 0, 1); eF += p * Math.min(1, this.cov.school[i] * 1.2); eM += p * Math.min(1, this.cov.highschool[i] * 1.2); eU += p * Math.min(1, this.cov.university[i] * 1.2); hl += p * this.cov.hospital[i];
         } else {
           jobsCap += cap; jobsFilled += cap * b.occ;
           if (b.kind === 'C') { cCap += cap; hC += b.happy; nC++; } else { hI += b.happy; nI++; }
@@ -1745,6 +1748,7 @@ const Sim = (function () {
       s.happyI = nI ? hI / nI : 50;
       s.happy = s.happyR;
       s.education = wR > 0 ? clamp(edu / Math.max(1, pop), 0, 1) : 0;
+      s.eduLv = wR > 0 ? [eF, eM, eU].map(v => clamp(v / Math.max(1, pop), 0, 1)) : [0, 0, 0];
       s.health = wR > 0 ? clamp(hl / Math.max(1, pop), 0, 1) : 0;
       s.crimeAvg = nZ ? crime / nZ : 0;
       if (pop > this.maxPop) this.maxPop = pop;
@@ -1796,6 +1800,7 @@ const Sim = (function () {
       let O = s.pop < 600 ? -0.3 : 0.05 + (s.pop * 0.12 - oCap) / Math.max(40, oCap) * 0.4 + (edu - 0.35) * 0.5 - (this.taxOf('C') - 9) * 0.05 + (hub.airport ? 0.12 : 0) + ((s.unemp || 0) > 0.05 ? s.unemp * 0.5 : 0);
       if (O > 0) O *= clamp(0.15 + edu * 2, 0.15, 1.2);   // sem gente estudada, quase ninguém abre escritório
       if (oCap > 0) I -= Math.min(0.15, oCap / Math.max(200, s.pop) * 0.3);   // escritórios tiram parte da procura por indústria
+      if (s.eduLv) O += (s.eduLv[1] * 0.15 + s.eduLv[2] * 0.1);
       if (this.workDone('fiber')) { O += 0.15; C += 0.06; }
       this.demand = { R: clamp(R, -1, 1), C: clamp(C, -1, 1), I: clamp(I, -1, 1), O: clamp(O, -1, 1) };
     }
@@ -4020,6 +4025,27 @@ const R3 = (function () {
         solidBox(tb, x + 1.54, 0.85, z + 1.5, x + 1.78, 1.0, z + 1.54, [0.2, 0.62, 0.35]);
         meta.top = h; break;
       }
+      case 'highschool': {   // ensino médio: prédio de 3 andares em L, azul, quadra coberta e pátio
+        const m = 0.1, h = fh * 3, wall = [0.62, 0.74, 0.9], roof = [0.36, 0.42, 0.55];
+        box(tb, x + m, 0, z + m, x + 2 - m, h, z + 0.72, { floors: 3, cell: 'window', color: wall, roofColor: roof, r });
+        box(tb, x + 1.3, 0, z + 0.72, x + 2 - m, h - fh, z + 2 - m, { floors: 2, cell: 'window', color: wall, roofColor: roof, r });
+        tb.top(x + m, z + 0.8, x + 1.25, z + 2 - m, 0.012, roofC, [0.25, 0.5, 0.75]);
+        for (const lx2 of [x + 0.15, x + 0.67, x + 1.19]) tb.top(lx2, z + 0.8, lx2 + 0.015, z + 2 - m, 0.016, roofC, [0.95, 0.95, 0.95]);
+        vault(tb, x + 0.12, x + 1.22, z + 0.82, z + 1.88, fh * 1.1, 0.28, [0.82, 0.86, 0.9], [0.6, 0.64, 0.7]);
+        for (const [px, pz] of [[0.12, 0.82], [1.18, 0.82], [0.12, 1.84], [1.18, 1.84]]) solidBox(tb, x + px, 0, z + pz, x + px + 0.04, fh * 1.1, z + pz + 0.04, [0.6, 0.64, 0.7]);
+        solidBox(tb, x + 0.5, h - 0.02, z + m - 0.01, x + 1.5, h + 0.12, z + m + 0.02, [0.18, 0.3, 0.62]);
+        meta.top = h; break;
+      }
+      case 'library': {   // biblioteca: prédio clássico com colunas, escadaria e frontão
+        const m = 0.1, h = fh * 1.8, wall = [0.9, 0.86, 0.76], WH = [0.97, 0.96, 0.92];
+        box(tb, x + m, 0, z + m, x + 1 - m, h, z + 0.72, { floors: 1, cell: 'plain', color: wall, roofColor: [0.55, 0.5, 0.45], r });
+        solidBox(tb, x + m, 0, z + 0.72, x + 1 - m, 0.04, z + 0.9, WH); solidBox(tb, x + m + 0.03, 0.04, z + 0.72, x + 1 - m - 0.03, 0.07, z + 0.82, WH);
+        for (let k = 0; k < 4; k++) solidBox(tb, x + 0.17 + k * 0.2, 0.07, z + 0.74, x + 0.22 + k * 0.2, h, z + 0.79, WH);
+        solidBox(tb, x + m, h, z + 0.7, x + 1 - m, h + 0.05, z + 0.82, WH);
+        tb.quad([x + m, h + 0.05, z + 0.82], [x + 1 - m, h + 0.05, z + 0.82], [x + 0.5, h + 0.22, z + 0.82], [x + 0.5, h + 0.22, z + 0.82], plain, WH);
+        faceZ(tb, x + 0.42, x + 0.58, 0.07, h * 0.7, z + 0.722, 'door', [0.45, 0.3, 0.2]);
+        meta.top = h + 0.2; break;
+      }
       case 'university': {
         const m = 0.08, h = fh * 3, wall = [0.93, 0.9, 0.84], roof = [0.6, 0.45, 0.4];
         box(tb, x + m, 0, z + m, x + 2 - m, h, z + 1.2, { floors: 3, cell: 'window', color: wall, roofColor: roof, r });
@@ -6036,8 +6062,10 @@ const R3 = (function () {
     metro: { name: 'Metrô', group: 'Infraestrutura', get: i => city.cov.metro[i], lo: [0.2, 0.2, 0.2], hi: [0.2, 0.4, 1] },
     police: { name: 'Polícia', group: 'Serviços', get: i => city.cov.police[i], lo: [0.2, 0.2, 0.25], hi: [0.3, 0.45, 1] },
     fire: { name: 'Bombeiros', group: 'Serviços', get: i => city.cov.fire[i], lo: [0.2, 0.2, 0.2], hi: [1, 0.35, 0.25] },
-    school: { name: 'Escola', group: 'Serviços', get: i => city.cov.school[i], lo: [0.2, 0.2, 0.2], hi: [1, 0.8, 0.3] },
+    school: { name: 'Escola fundamental', group: 'Serviços', get: i => city.cov.school[i], lo: [0.2, 0.2, 0.2], hi: [1, 0.8, 0.3] },
     university: { name: 'Universidade', group: 'Serviços', get: i => city.cov.university[i], lo: [0.2, 0.2, 0.2], hi: [0.6, 0.4, 1] },
+    highschool: { name: 'Ensino médio', group: 'Serviços', get: i => city.cov.highschool[i], lo: [0.2, 0.2, 0.2], hi: [0.35, 0.6, 1] },
+    library: { name: 'Biblioteca', group: 'Serviços', get: i => city.cov.library[i], lo: [0.2, 0.2, 0.2], hi: [0.85, 0.55, 0.3] },
     hospital: { name: 'Hospital', group: 'Serviços', get: i => city.cov.hospital[i], lo: [0.2, 0.2, 0.2], hi: [1, 1, 1] },
     park: { name: 'Parques e lazer', group: 'Serviços', get: i => city.cov.park[i], lo: [0.2, 0.2, 0.2], hi: [0.4, 0.95, 0.4] },
     stadium: { name: 'Estádio', group: 'Serviços', get: i => city.cov.stadium[i], lo: [0.2, 0.2, 0.2], hi: [0.95, 0.5, 0.9] },
@@ -8889,7 +8917,7 @@ const Snd = (function () {
     { id: 'roads', ic: '🛣️', lb: 'Ruas', tools: ['road', 'avenue', 'rail', 'oneway', 'signal', 'rbt', 'bulldoze'] },
     { id: 'zones', ic: '🏘️', lb: 'Zonas', tools: ['zoneR', 'zoneRH', 'zoneC', 'zoneCH', 'zoneO', 'zoneI'] },
     { id: 'energy', ic: '⚡', lb: 'Energia', tools: ['wind', 'solar', 'coal', 'water'] },
-    { id: 'services', ic: '🏛️', lb: 'Serviços', tools: ['police', 'fire', 'school', 'hospital', 'university', 'bus', 'busline', 'tramline', 'metro', 'metroline', 'trainst', 'trainline', 'port', 'cruise', 'airport', 'landfill', 'recycling', 'cemetery', 'cargo'] },
+    { id: 'services', ic: '🏛️', lb: 'Serviços', tools: ['police', 'fire', 'school', 'library', 'highschool', 'hospital', 'university', 'bus', 'busline', 'tramline', 'metro', 'metroline', 'trainst', 'trainline', 'port', 'cruise', 'airport', 'landfill', 'recycling', 'cemetery', 'cargo'] },
     { id: 'leisure', ic: '🌳', lb: 'Lazer', tools: ['park', 'plaza', 'fountain', 'playground', 'garden', 'parking', 'promenade', 'monument', 'lighthouse', 'museum', 'stadium', 'amusement', 'zoo'] },
     { id: 'buildings', ic: '🏗️', lb: 'Prédios', tools: ['hR1', 'hR2', 'hR3', 'hC1', 'hC2', 'hC3', 'hI1', 'hI2', 'hI3'] },
     { id: 'terrain', ic: '⛰️', lb: 'Terreno', tools: ['land', 'grass', 'sand', 'trees', 'raise', 'lower', 'dig', 'fill'] },
@@ -8915,7 +8943,7 @@ const Snd = (function () {
     zoneCH: { ic: '🏬', lb: 'Centro comercial', cost: 4, hint: 'Alta densidade: lojas que viram galerias e torres comerciais conforme a cidade cresce. Passe por cima de lojas para mudar a densidade.' },
     zoneI: { ic: '🏭', lb: 'Indústria', cost: 4, hint: 'Marque a área com dois toques e confirme ($4 por quadra). Muitos empregos, mas polui: deixe longe das casas.' },
     wind: { ic: '🌬️' }, solar: { ic: '☀️' }, coal: { ic: '🏭' }, water: { ic: '💧' },
-    police: { ic: '👮' }, fire: { ic: '🚒' }, school: { ic: '🏫' }, hospital: { ic: '🏥' }, university: { ic: '🎓' }, bus: { ic: '🚌' }, metro: { ic: '🚇' }, trainst: { ic: '🚉' }, landfill: { ic: '🗑️' }, cemetery: { ic: '🪦' }, recycling: { ic: '♻️' }, cargo: { ic: '🚂' },
+    police: { ic: '👮' }, fire: { ic: '🚒' }, school: { ic: '🏫' }, highschool: { ic: '🎒' }, library: { ic: '📚' }, hospital: { ic: '🏥' }, university: { ic: '🎓' }, bus: { ic: '🚌' }, metro: { ic: '🚇' }, trainst: { ic: '🚉' }, landfill: { ic: '🗑️' }, cemetery: { ic: '🪦' }, recycling: { ic: '♻️' }, cargo: { ic: '🚂' },
     airport: { ic: '✈️' }, port: { ic: '⚓' }, cruise: { ic: '🛳️' }, amusement: { ic: '🎡' }, zoo: { ic: '🦒' }, museum: { ic: '🏛️' }, monument: { ic: '🗽' }, lighthouse: { ic: '🗼' },
     park: { ic: '🌳' }, plaza: { ic: '⛲' }, fountain: { ic: '💦' }, playground: { ic: '🛝' }, garden: { ic: '🌷' }, parking: { ic: '🅿️' }, promenade: { ic: '🏖️' }, stadium: { ic: '🏟️' },
     hR1: { ic: '🏠' }, hR2: { ic: '🏡' }, hR3: { ic: '🏢' }, hC1: { ic: '🏪' }, hC2: { ic: '🏬' }, hC3: { ic: '🏙️' }, hI1: { ic: '🏭' }, hI2: { ic: '🏭' }, hI3: { ic: '🔬' },
@@ -10013,6 +10041,7 @@ const Snd = (function () {
       <div class="row"><span>Idosos</span><b>${pct(s.elderly || 0.1)} · vivem ${s.lifeExp || 68} anos</b></div>
       <div class="row"><span>Falecidos no mês</span><b>${s.deaths || 0}${s.graves && s.graves.cap ? ` · cemitério ${s.graves.used}/${s.graves.cap}` : ''}${s.deadWait ? ` · <span class="bad">${s.deadWait} sem sepultura</span>` : ''}</b></div>
       <div class="row"><span>Educação</span><b>${pct(s.education)}</b></div>${bar(s.education, 'var(--accent)')}
+      ${s.eduLv ? `<div class="row"><span class="sub">Fundamental · Médio · Superior</span><b class="sub">${s.eduLv.map(v => pct(v)).join(' · ')}</b></div>` : ''}
       <div class="row"><span>Saúde</span><b>${pct(s.health)}</b></div>${bar(s.health, 'var(--info)')}
       <div class="row"><span>Trânsito congestionado</span><b class="${s.congestion > 0.3 ? 'bad' : ''}">${pct(s.congestion)} das ruas</b></div>
       <div class="row"><span>Criminalidade média</span><b class="${s.crimeAvg > 0.4 ? 'bad' : ''}">${pct(s.crimeAvg)}</b></div>
@@ -10100,7 +10129,7 @@ const Snd = (function () {
       if (/poluição/i.test(e.label)) { const pl = c.polluters(); if (pl.length) { const t = pl[0]; add({ pri: 3, ic: e.w >= 8 ? '🔴' : '🟠', t: `${e.label}${e.n ? ` (${plural(e.n, 'prédio', 'prédios')})` : ''}`, d: `A ${t.name} mais perto das casas suja ${plural(t.n, 'casa', 'casas')}${pl.length > 1 ? ` (outras ${pl.length - 1} fontes também)` : ''}. Plante uma praça ou árvores entre ela e as casas, mova a ${t.name} para longe (segure o dedo nela → Mover)${c.isUnlocked && !c.workDone('greenway') ? ' ou faça o 🌳 Corredor verde em Obras' : ''}.`, x: t.b.x, z: t.b.z, cat: 'leisure', tool: 'park', ov: 'pollution' }); continue; } }
       add({ pri: 3, ic: e.w >= 8 ? '🔴' : '🟠', t: `${e.label}${e.n ? ` (${plural(e.n, 'prédio', 'prédios')})` : ''}`, d: e.tip || '', x: wb ? wb.x : undefined, z: wb ? wb.z : undefined, cat: fx[1], tool: fx[2], panel: fx[3], ov: fx[4] });
     }
-    { const ms = c.missionStatus(); if (ms && ms.cur < ms.goal) { const MT = { m2: ['services', c.buildings.some(b => b.kind === 'police') ? 'fire' : 'police'], m4: ['services', 'school'], m5: ['roads', 'avenue'], m6: ['terrain', 'land'], m7: ['roads', 'road'], m9: ['services', 'bus'], m9b: ['services', 'busline'], m9c: ['services', 'cemetery'], m11: ['services', 'university'], m11b: ['zones', 'zoneO'], m12b: ['services', 'metroline'] }[ms.mission.id]; const t0 = MT && (!DEFS[MT[1]] || c.isUnlocked(MT[1])) ? MT : null; add({ pri: 4, ic: '🎯', t: `Meta: ${ms.mission.title} (${ms.cur.toLocaleString('pt-BR')}/${ms.goal.toLocaleString('pt-BR')})`, d: `${ms.mission.desc} Prêmio: ${fmt(ms.mission.reward)}.`, cat: t0 ? t0[0] : null, tool: t0 ? t0[1] : null, panel: t0 ? null : 'missions' }); } }
+    { const ms = c.missionStatus(); if (ms && ms.cur < ms.goal) { const MT = { m2: ['services', c.buildings.some(b => b.kind === 'police') ? 'fire' : 'police'], m4: ['services', 'school'], m4b: ['services', 'highschool'], m5: ['roads', 'avenue'], m6: ['terrain', 'land'], m7: ['roads', 'road'], m9: ['services', 'bus'], m9b: ['services', 'busline'], m9c: ['services', 'cemetery'], m11: ['services', 'university'], m11b: ['zones', 'zoneO'], m12b: ['services', 'metroline'] }[ms.mission.id]; const t0 = MT && (!DEFS[MT[1]] || c.isUnlocked(MT[1])) ? MT : null; add({ pri: 4, ic: '🎯', t: `Meta: ${ms.mission.title} (${ms.cur.toLocaleString('pt-BR')}/${ms.goal.toLocaleString('pt-BR')})`, d: `${ms.mission.desc} Prêmio: ${fmt(ms.mission.reward)}.`, cat: t0 ? t0[0] : null, tool: t0 ? t0[1] : null, panel: t0 ? null : 'missions' }); } }
     { const exp = s.expenses || 0, opts = []; if (c.money > Math.max(15000, exp * 12) && (s.balance || 0) > 0) { for (const [k, u] of Object.entries(Sim.UPGRADES)) { const t = u.tiers[c.upgLvl(k)]; if (t && (s.pop || 0) >= t.unlock && c.money >= t.cost && c.buildings.some(b => u.kinds.includes(b.kind))) opts.push(t.ic + ' ' + t.name); } for (const [k, w] of Object.entries(Sim.WORKS)) if (!(c.works && c.works[k]) && (s.pop || 0) >= w.unlock && c.money >= w.cost) opts.push(w.ic + ' ' + w.name);
       if (opts.length) add({ pri: 4, ic: '💰', t: `Dinheiro sobrando (${fmt(c.money)}): hora de investir`, d: 'Dá para fazer agora: ' + opts.slice(0, 4).join(', ') + (opts.length > 4 ? ' e mais.' : '.'), panel: 'invest' }); } }
     return out.sort((a, b) => a.pri - b.pri);
