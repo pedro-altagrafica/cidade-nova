@@ -2182,7 +2182,7 @@ const Sim = (function () {
       const now = this.year * 12 + this.month;
       for (let k = this.log.length - 1; k >= Math.max(0, this.log.length - 20); k--) {
         const o = this.log[k]; if (now - (o.y * 12 + o.m) > 12) break;
-        if (o.key === key && !halt) { o.n = (o.n || 1) + 1; o.y = e.y; o.m = e.m; o.text = text; if (x !== undefined) { o.x = x; o.z = z; } this.log.splice(k, 1); this.log.push(o); e.dup = true; this.events.push(e); return; }
+        if (o.key === key && !halt && !/^📅/.test(text)) { o.n = (o.n || 1) + 1; o.y = e.y; o.m = e.m; o.text = text; if (x !== undefined) { o.x = x; o.z = z; } this.log.splice(k, 1); this.log.push(o); e.dup = true; this.events.push(e); return; }
       }
       e.key = key;
       this.events.push(e); this.log.push(e); if (this.log.length > 80) this.log.shift();
@@ -2217,10 +2217,21 @@ const Sim = (function () {
       this.checkMilestones();
       this.history.push({ y: this.year, m: this.month, pop: this.stats.pop, money: Math.round(this.money), happy: Math.round(this.stats.happy), bal: this.stats.balance || 0, unemp: Math.round((this.stats.unemp || 0) * 1000) / 10, pol: Math.round((this.stats.pollutionAvg || 0) * 100), traf: Math.round((this.stats.congestion || 0) * 100), crime: Math.round((this.stats.crimeAvg || 0) * 100), tour: this.stats.tourists || 0 });
       if (this.history.length > 240) this.history.shift();
+      if (this.month === 1 && this.year > 1) this.yearSummary();
       this.dirty.overlay = true;
       this.monthChanged = true;
     }
 
+    // resumo do ano que passou (vai para o jornal e aparece como aviso)
+    yearSummary() {
+      const h = this.history, now = h[h.length - 1], ago = h.length > 12 ? h[h.length - 13] : h[0]; if (!now || !ago) return;
+      const f = v => (v >= 0 ? '+' : '−') + Math.abs(Math.round(v)).toLocaleString('pt-BR');
+      const dp = now.pop - ago.pop, dm = now.money - ago.money, top = (this.stats.issues || [])[0], blk = this.stats.block;
+      const parts = [`${f(dp)} moradores (${now.pop.toLocaleString('pt-BR')})`, `caixa ${f(dm).replace(/^([+−])/, '$1$ ')}`, `felicidade ${now.happy}%`];
+      const tip = blk ? `Agora: ${blk.t.toLowerCase()}.` : top ? `Maior queixa: ${top.label.toLowerCase()}.` : 'Tudo em ordem!';
+      this.yearLog = this.yearLog || []; this.yearLog.push({ y: this.year - 1, pop: now.pop, dp, dm, happy: now.happy }); if (this.yearLog.length > 50) this.yearLog.shift();
+      this.event(`📅 Ano ${this.year - 1}: ${parts.join(' · ')}. ${tip}`, dp >= 0 && dm >= 0 ? 'good' : 'info');
+    }
     takeLoan() {
       if (this.loans.length >= 3) return { ok: false, reason: 'Limite de 3 empréstimos.' };
       this.loans.push({ amount: 5000, payment: 250, left: 24 });
@@ -2257,7 +2268,7 @@ const Sim = (function () {
         buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0, b.office ? 1 : 0]),
         milestones: this.milestones.slice(), loans: this.loans.map(l => ({ ...l })), demand: { ...this.demand },
         flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, upg: this.upg || {}, works: this.works || {}, missionId: (MISSIONS[this.missionIdx] || {}).id || null, lines: this.lines || [], lineSeq: this.lineSeq || 0, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
-        log: this.log.slice(-40), view: view || null, savedAt: Date.now(),
+        log: this.log.slice(-40), yearLog: this.yearLog || [], view: view || null, savedAt: Date.now(),
       };
     }
 
@@ -2288,7 +2299,7 @@ const Sim = (function () {
       c.citsSave = Array.isArray(data.cits) ? data.cits : null; c.flags = Object.assign(c.flags, data.flags || {}); c.policies = data.policies || {}; c.upg = data.upg || {}; c.works = data.works || {}; c.hoods = data.hoods && typeof data.hoods === 'object' ? data.hoods : {}; c.budget = data.budget && typeof data.budget === 'object' ? data.budget : {}; c.lines = Array.isArray(data.lines) ? data.lines : []; c.lineSeq = data.lineSeq || c.lines.length; c.requests = Array.isArray(data.requests) ? data.requests : []; c.hoodJoy = Array.isArray(data.hoodJoy) ? data.hoodJoy : []; c.history = data.history || [];
       c.missionIdx = data.missionIdx || 0;
       { const OLD = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12', 'm13', 'm14', 'm15'], id = data.missionId || OLD[c.missionIdx], k = id ? MISSIONS.findIndex(m => m.id === id) : -1; c.missionIdx = k >= 0 ? k : data.missionId ? c.missionIdx : c.missionIdx >= OLD.length ? MISSIONS.length : c.missionIdx; } c.achievements = data.achievements || []; c.counters = Object.assign(c.counters, data.counters || {});
-      c.log = data.log || [];
+      c.log = data.log || []; c.yearLog = data.yearLog || [];
       if (Array.isArray(data.curves)) for (const r of data.curves) { c.curves.set(r[0], { ax: r[1], az: r[2], bx: r[3], bz: r[4], shape: r[5] ? 'diag' : 'curve', sx: !!r[6] }); if (r[0] >= c.nextCurve) c.nextCurve = r[0] + 1; }
       if (Array.isArray(data.curveTiles)) for (let k = 0; k + 1 < data.curveTiles.length; k += 2) { const i = data.curveTiles[k], id = data.curveTiles[k + 1]; if (i >= 0 && i < N && c.curves.has(id) && c.road[i]) c.curveOf[i] = id; }
       c.ensureHighway();
@@ -8767,7 +8778,7 @@ const Snd = (function () {
     if (e.pri === 'urgent') return now - (state.lastUrgentAt || -1e9) > 25000;
     if (mode === 'fires') return false;
     // no modo normal só aparece na tela o que é conquista ou pedido; o resto vai para o 📰 Notícias
-    const big = /^(🎯|🏆|🎉|🔓|📣|🙌)/.test(e.text);
+    const big = /^(🎯|🏆|🎉|🔓|📣|🙌|📅)/.test(e.text);
     if (mode === 'important' && !big) return false;
     if (state.pending || (state.panel && R3.isMobile)) return false; // não atrapalha quem está construindo
     const key = e.text.slice(0, 18);
@@ -8799,7 +8810,7 @@ const Snd = (function () {
     const c = state.city; if (!c.events.length) return;
     const now = performance.now(); let shown = false, halt = null;
     for (const e of c.events) {
-      if (!e.dup && e.pri !== 'log' && (e.kind !== 'info' || /^(🎯|🏆|🎉|🔓|📣|🙌)/.test(e.text))) state.unread++;   // o contador do jornal só conta o que importa
+      if (!e.dup && e.pri !== 'log' && (e.kind !== 'info' || /^(🎯|🏆|🎉|🔓|📣|🙌|📅)/.test(e.text))) state.unread++;   // o contador do jornal só conta o que importa
       if (e.text.startsWith('🎯')) sfx('mission'); else if (e.text.startsWith('🏆')) sfx('achievement');
       else if (e.pri === 'urgent') sfx(e.text.includes('a caminho') ? 'siren' : 'fire');
       if (e.halt && !halt && canHalt(now)) { halt = e; continue; }
@@ -9950,6 +9961,7 @@ const Snd = (function () {
       <div class="row"><span>Ruas / avenidas / pontes</span><b>${s.roads - s.avenues} · ${s.avenues} · ${s.bridges}</b></div>
       <div class="row"><span>Terrenos</span><b>${c.ownedCount()} de ${PX * PX}</b></div>
       ${c.history.length > 2 ? `<h4>Gráficos</h4><div class="choices" id="gr-per">${[[12, '1 ano'], [60, '5 anos'], [240, '20 anos']].map(([n, l]) => `<button class="choice ${(state.grPer || 60) === n ? 'on' : ''}" data-per="${n}">${l}</button>`).join('')}</div>${charts(c.history)}` : ''}
+      ${(c.yearLog || []).length ? `<h4>Ano a ano</h4>${c.yearLog.slice(-8).reverse().map(r => `<div class="row"><span>Ano ${r.y}</span><b>${r.pop.toLocaleString('pt-BR')} hab. <span class="${r.dp >= 0 ? 'good' : 'bad'}">(${r.dp >= 0 ? '+' : ''}${r.dp.toLocaleString('pt-BR')})</span> · <span class="${r.dm >= 0 ? 'good' : 'bad'}">${r.dm >= 0 ? '+' : '−'}${fmt(Math.abs(r.dm))}</span> · 😊${r.happy}%</b></div>`).join('')}` : ''}
       <h4>Leis municipais</h4>
       ${Object.entries(Sim.POLICIES).map(([k, p]) => `<label class="switch law"><input type="checkbox" data-law="${k}" ${c.policies[k] ? 'checked' : ''}><span><b>${p.ic} ${esc(p.name)}</b> · ${c.policyCost(k) ? fmt(c.policyCost(k)) + '/mês' : 'sem custo'}<br><small>${esc(p.desc)}</small></span></label>`).join('')}
       <h4>Empréstimos</h4>
