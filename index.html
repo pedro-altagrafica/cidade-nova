@@ -1846,10 +1846,12 @@ const Sim = (function () {
       s.tourists = Math.round((hub.tour + hist * 2) * 12 * (1 + (hub.airport ? 1 : 0) + (hub.port ? 0.2 : 0) + (hub.cruise ? 0.6 : 0) + (hub.railOut ? 0.5 : 0)) * mood * (this.policies.culture ? 1.3 : 1));
       incBy.T = (hub.airport ? (300 + s.pop * 0.06) * mood : 0) + s.tourists * 0.75;
       const expBy = {};
+      // manutenção acompanha o porte da cidade: vila paga ~1/3, a partir de ~1.500 habitantes paga o valor cheio
+      const sizeK = this.sizeK(), diffK = { facil: 0.85, normal: 1.15, dificil: 1.6 }[this.scenario && this.scenario.diff] || 1.15;
       for (const b of this.buildings) {
         const d = DEFS[b.kind]; if (!d || !d.upkeep) continue;
         const g = this.groupOf(b);
-        expBy[d.name] = (expBy[d.name] || 0) + Math.round(d.upkeep * this.budgetOf(b.kind) * (g ? comboBonus(g.n).up : 1) * ({ facil: 0.85, normal: 1.25, dificil: 1.6 }[this.scenario && this.scenario.diff] || 1.25));
+        expBy[d.name] = (expBy[d.name] || 0) + Math.round(d.upkeep * this.budgetOf(b.kind) * (g ? comboBonus(g.n).up : 1) * diffK * sizeK);
       }
       let law = 0; for (const k in POLICIES) if (this.policies[k]) law += this.policyCost(k);
       if (law) expBy['Leis municipais'] = Math.round(law);
@@ -2146,6 +2148,8 @@ const Sim = (function () {
       if (!this.works) return;
       for (const k in this.works) { const st = this.works[k], w = WORKS[k]; if (!w || st.done) continue; if (--st.left <= 0) { st.done = true; this.dirty.coverage = true; this.event(`🎉 Obra concluída: ${w.ic} ${w.name}! ${w.desc}`, 'good'); } }
     }
+    upkeepOf(kind, mult) { const d = DEFS[kind]; if (!d || !d.upkeep) return 0; return Math.round(d.upkeep * this.budgetOf(kind) * (mult || 1) * ({ facil: 0.85, normal: 1.15, dificil: 1.6 }[this.scenario && this.scenario.diff] || 1.15) * this.sizeK()); }
+    sizeK() { return clamp(0.3 + (this.stats.pop || 0) / 1500 * 0.7, 0.3, 1); }
     budgetOf(kind) { const a = budgetAreaOf(kind); return a && this.budget && this.budget[a] ? this.budget[a] / 100 : 1; }
     setBudget(area, v) { if (!BUDGET_AREAS[area]) return; if (!this.budget) this.budget = {}; this.budget[area] = Math.max(50, Math.min(150, Math.round(v / 10) * 10)); this.dirty.coverage = true; this.recomputeCoverage(); }
     // --- linhas de ônibus desenhadas pelo jogador ---
@@ -9227,7 +9231,7 @@ const Snd = (function () {
     const how = confirmMode() ? 'Toque no mapa para escolher o lugar e toque de novo no mesmo lugar para construir; 🔄 gira.' : 'Toque no mapa para construir (🔄 gira).';
     const d = DEFS[id];
     if (d) {
-      let h = `${d.desc} Custo ${fmt(d.cost)}, manutenção ${fmt(d.upkeep)}/mês.`;
+      let h = `${d.desc} Custo ${fmt(d.cost)}, manutenção ${fmt(state.city ? state.city.upkeepOf(id) : d.upkeep)}/mês${state.city && state.city.sizeK() < 1 ? ' (cresce com a cidade)' : ''}.`;
       if (d.size > 1) h += ` Ocupa ${d.size}×${d.size} quadras.`;
       if (d.max) { const c = state.city, mx = c.maxOf(id), have = c.countOf(id); h += ` Limite pela população: ${mx === 1 ? 'um' : mx}${d.per ? ` (mais um a cada ${Math.round(d.per / 1000)} mil habitantes)` : ''}, e a cidade tem ${have}.`; if (Sim.COMBO[id]) h += ' Encostado e alinhado a outro igual, vira um complexo maior (não conta no limite).'; }
       if (d.needRoad) h += ' Precisa ficar ao lado de uma rua.';
@@ -10139,7 +10143,7 @@ const Snd = (function () {
         const grp = c.groupOf(b), bo = grp ? Sim.comboBonus(grp.n) : null, pct = v => Math.round((v - 1) * 100);
         if (grp) parts.push(`<p class="sub good">🏗️ <b>Complexo de ${grp.n} unidades</b> (${grp.nx}×${grp.nz}): alcance +${pct(bo.R)}%${d.cov && d.covW && d.covW < 1 ? `, atendimento +${pct(bo.w)}%` : ''}, manutenção −${Math.round((1 - bo.up) * 100)}%${d.power || d.water ? `, produção +${pct(bo.out)}%` : ''}.</p>`);
         else if (Sim.COMBO[b.kind]) parts.push(`<p class="sub">Dica: construa outra igual encostada e alinhada a esta para virar um complexo maior, com mais alcance e manutenção mais barata.</p>`);
-        parts.push(`<div class="row"><span>Manutenção</span><b>${fmt(Math.round(d.upkeep * (bo ? bo.up : 1)))}/mês</b></div>`);
+        parts.push(`<div class="row"><span>Manutenção</span><b>${fmt(c.upkeepOf(b.kind, bo ? bo.up : 1))}/mês</b></div>`);
         if (d.power) parts.push(`<div class="row"><span>Energia gerada</span><b>${Math.round(d.power * (bo ? bo.out : 1))} unidades</b></div><div class="row"><span>Cidade usa</span><b>${c.stats.powerUse} / ${c.stats.powerSupply}</b></div>`);
         if (d.water) parts.push(`<div class="row"><span>Água fornecida</span><b>${Math.round(d.water * (bo ? bo.out : 1))} unidades</b></div><div class="row"><span>Cidade usa</span><b>${c.stats.waterUse} / ${c.stats.waterSupply}</b></div>`);
         if (b.kind === 'cemetery') { const u = (c.graveUse || {})[b.id] || 0, G = c.graveCap(b); parts.push(`<div class="row"><span>Vagas ocupadas</span><b>${u} / ${G}</b></div>${bar(u / G, u / G > 0.9 ? 'var(--bad)' : 'var(--info)')}<div class="row"><span>Idosos na cidade</span><b>${Math.round((c.stats.elderly || 0.1) * 100)}% · vivem ${c.stats.lifeExp || 68} anos</b></div><p class="sub">Hospital perto das casas faz os moradores viverem mais.</p>`); }
@@ -10322,6 +10326,8 @@ const Snd = (function () {
   function todoItems() {
     const c = state.city, s = c.stats, out = [];
     const add = (o) => out.push(o);
+    if ((s.balance || 0) < 0 && (s.pop || 0) > 0) { const top = Object.entries(s.expBy || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ${fmt(v)}`).join(', ');
+      add({ pri: 0, ic: '💸', t: `Gastando mais do que arrecada (${fmt(s.balance)}/mês)`, d: `Maiores gastos: ${top}. Para virar: zoneie mais casas e lojas (mais impostos), suba um pouco o imposto, ou baixe o orçamento de algum serviço no 📊 Orçamento.${c.money < 2000 ? ' Se apertar, dá para pegar um empréstimo lá também.' : ''}`, panel: 'budget' }); }
     const blk = s.block; if (blk) { const it = { pri: 0, ic: blk.ic, t: 'A cidade não cresce: ' + blk.t.toLowerCase(), d: blk.d, cat: blk.cat, tool: blk.tool, ov: blk.ov }; const zk = ZONE_OF[blk.tool];
       if (zk) { const L = c.goodLots(zk === 'O' ? 'C' : zk); if (L.length) { const ctr = c.buildings.filter(b => Sim.ZSTAT[b.kind]); let cx = W / 2, cz = H / 2; if (ctr.length) { cx = ctr.reduce((a, b) => a + b.x, 0) / ctr.length; cz = ctr.reduce((a, b) => a + b.z, 0) / ctr.length; } let bi = L[0], bd = 1e9; for (const i of L) { const d = (i % W - cx) ** 2 + (((i / W) | 0) - cz) ** 2; if (d < bd) { bd = d; bi = i; } } it.x = bi % W; it.z = (bi / W) | 0; it.lots = L; it.d += ` Os ${L.length} lotes prontos (com rua, energia e água) ficam marcados em verde ao tocar em Resolver.`; } else it.d += ' Não sobrou lote pronto: estique uma rua para uma área com energia e água.'; }
       if (/^Lotes sem/.test(blk.t)) { const pw = blk.t.includes('energia'); let bi = -1; for (let i = 0; i < c.N; i++) if (c.zone[i] && c.bld[i] < 0 && c.roadNear[i] && (pw ? !c.powerCov[i] : !c.waterCov[i])) { bi = i; break; } if (bi >= 0) { it.x = bi % W; it.z = (bi / W) | 0; it.d += ' Ir mostra um desses lotes.'; } }
