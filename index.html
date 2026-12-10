@@ -401,11 +401,12 @@ const Sim = (function () {
   const PARCEL = 24, PX = W / PARCEL;
   const TH = 0.28; // altura de cada patamar do relevo (unidades do mundo)
   const T = { GRASS: 0, WATER: 1, SAND: 2, FOREST: 3 };
+  const plural0 = (n, a, b) => `${n} ${n === 1 ? a : b}`;
   const Z = { NONE: 0, R: 1, C: 2, I: 3, O: 4 };
   const ZK = ['', 'R', 'C', 'I', 'C'];   // escritórios (4) crescem como comércio marcado b.office
   const MONTH_STEPS = 10;
   const GROWTH_P = 0.065;
-  const COV_KINDS = ['police', 'fire', 'school', 'highschool', 'library', 'university', 'hospital', 'park', 'bus', 'metro', 'garbage', 'stadium', 'parking', 'cargo'];
+  const COV_KINDS = ['police', 'fire', 'shelter', 'school', 'highschool', 'library', 'university', 'hospital', 'park', 'bus', 'metro', 'garbage', 'stadium', 'parking', 'cargo'];
 
   const ROADS = {
     1: { name: 'Rua', cost: 10, upkeep: 1, cap: 100, bridge: 60 },
@@ -464,6 +465,7 @@ const Sim = (function () {
     'Trânsito': 'Troque ruas por avenidas e coloque pontos de ônibus ou metrô.',
     'Criminalidade': 'Construa delegacias de polícia.',
     'Lixo': 'Construa um aterro sanitário ou uma usina de reciclagem.',
+    'Danificado pelo desastre': 'Ele se recupera sozinho em alguns meses; abrigo e bombeiros por perto aceleram.',
     'Desemprego': 'Zoneie mais comércio e indústria.',
     'Impostos': 'Baixe o imposto no painel Orçamento.',
     'Sem acesso à rua': 'Ligue ruas até as zonas (até 2 quadras).',
@@ -499,6 +501,7 @@ const Sim = (function () {
     trainst:  { name: 'Estação de trem',   cost: 8000,  upkeep: 250, size: 2, cat: 'services', cov: 'metro',      radius: 10, needRoad: true, unlock: 1500, desc: 'Encoste os trilhos nela e ligue as estações com uma linha de trem. Ferrovia que chega à borda do mapa traz turistas e cargas de fora.' },
     metro:    { name: 'Estação de metrô',  cost: 6000,  upkeep: 400, size: 2, cat: 'services', cov: 'metro',      radius: 12, needRoad: true, unlock: 3000, desc: 'Reduz muito o trânsito e valoriza a região.' },
     cemetery: { name: 'Cemitério',         cost: 2500,  upkeep: 100, size: 2, cat: 'services', needRoad: true, unlock: 400, graves: 1000, desc: 'Sepulta os moradores que morrem de velhice. Cada cemitério tem 1.000 vagas e libera algumas por ano (ossuário): um atende uns 10 mil moradores.' },
+    shelter:  { name: 'Abrigo',            cost: 1500,  upkeep: 50,  size: 1, cat: 'services', cov: 'shelter',    radius: 10, needRoad: true, unlock: 1000, desc: 'Abrigo e defesa civil: em terremoto, tornado ou meteoro, os prédios por perto sofrem bem menos e se recuperam mais rápido.' },
     landfill: { name: 'Aterro sanitário',  cost: 1800,  upkeep: 120, size: 2, cat: 'services', cov: 'garbage',    radius: 14, pollution: 0.6, pollRadius: 5, needRoad: true, unlock: 400, desc: 'Recolhe o lixo, mas polui os vizinhos.' },
     cargo:    { name: 'Terminal de carga',  cost: 6000,  upkeep: 150, size: 2, cat: 'services', cov: 'cargo',      radius: 16, needRoad: true, unlock: 1200, desc: 'Trem de carga leva e traz a produção das indústrias por perto: elas rendem 20% mais e menos caminhões passam pela cidade.' },
     recycling:{ name: 'Reciclagem',        cost: 4500,  upkeep: 220, size: 2, cat: 'services', cov: 'garbage',    radius: 16, needRoad: true, unlock: 2000, desc: 'Recolhe o lixo sem poluir.' },
@@ -1620,6 +1623,8 @@ const Sim = (function () {
         let target = clamp(0.45 + 0.45 * this.dOf(b) + (b.happy - 50) / 150, 0.05, 1);
         if (!b.powered || !b.watered) target = 0.12;
         if (b.abandoned || b.burning) target = 0.03;
+        if (b.dmg > 0) { b.dmg -= 1 + (this.cov.fire[this.idx(b.x, b.z)] > 0.4 ? 1 : 0) + (this.cov.shelter[this.idx(b.x, b.z)] > 0.3 ? 1 : 0); b.badMonths = 0; b.topIssue = 'Danificado pelo desastre';
+          if (b.dmg <= 0) { b.dmg = 0; b.abandoned = false; b.occ = Math.max(b.occ, 0.25); this.markChunk(b.x, b.z); this.dirty.buildings = true; } }
         b.occ += (target - b.occ) * (s.pop < 1500 ? 0.3 : 0.2);
         if (b.happy < 25) b.badMonths++; else b.badMonths = Math.max(0, b.badMonths - 1);
         if (!b.abandoned && b.badMonths >= 6) {
@@ -1939,7 +1944,7 @@ const Sim = (function () {
       let any = 0; for (let i = 0; i < N; i++) if (this.flood[i]) { this.flood[i]--; any++; }
       if (any) { this.floodVer = (this.floodVer || 0) + 1; if (!this.flood.some(v => v)) this.event('🌤️ A água baixou. Os bairros alagados voltam ao normal.', 'good'); }
       if (!this.flags.disasters || (this.stats.pop || 0) < 600) return;
-      if (Math.random() < 1 / 36) { if (Math.random() < 0.5) this.triggerFlood(); else this.triggerFire(); }
+      if (Math.random() < 1 / 36) { const u = Math.random(); if (u < 0.36) this.triggerFlood(); else if (u < 0.72) this.triggerFire(); else if (u < 0.86) this.triggerQuake(); else if (u < 0.97) this.triggerTornado(); else this.triggerMeteor(); }
     }
     triggerFlood() {
       const cand = []; for (let i = 0; i < N; i++) if (this.terrain[i] !== T.WATER && this.waterDist[i] <= 1 && (this.bld[i] >= 0 || this.zone[i])) cand.push(i);
@@ -1952,6 +1957,41 @@ const Sim = (function () {
       this.floodVer = (this.floodVer || 0) + 1;
       this.event(`🌊 Enchente! A chuva forte alagou ${n} quadras perto da água${hit ? ` e atingiu ${hit} prédios` : ''}. ${months > 1 ? 'Bombeiros por perto ajudam a água baixar mais rápido.' : 'Os bombeiros já estão ajudando.'}`, 'warn', x0, z0, 'urgent', true);
       return { ok: true, n, x: x0, z: z0 };
+    }
+    // dano de desastre: o prédio fica vazio e "em obras" por alguns meses (abrigo e bombeiros perto encurtam e diminuem o estrago)
+    damageAt(b, p) {
+      if (!b || !ZSTAT[b.kind] || b.cons > 0 || b.dmg > 0) return false;
+      const i = this.idx(b.x, b.z), sh = this.cov.shelter[i]; if (Math.random() > p * (1 - 0.65 * Math.min(1, sh * 1.3))) return false;
+      b.dmg = 3 + Math.floor(Math.random() * 4); b.abandoned = true; b.occ = 0.05; this.markChunk(b.x, b.z); this.dirty.buildings = true; return true;
+    }
+    pushFx(fx) { if (!this.fxQueue) this.fxQueue = []; this.fxQueue.push(fx); }
+    triggerQuake() {
+      const list = this.buildings.filter(b => ZSTAT[b.kind] && b.cons === 0); if (list.length < 5) return { ok: false, reason: 'A cidade ainda é pequena demais para sentir um terremoto.' };
+      const c0 = list[Math.floor(Math.random() * list.length)], R = 7; let hit = 0;
+      for (const b of list) { const d = Math.hypot(b.x - c0.x, b.z - c0.z); if (d <= R && this.damageAt(b, 0.55 * (1 - d / (R + 1)) + 0.05)) hit++; }
+      this.pushFx({ type: 'quake', x: c0.x, z: c0.z, t: 4 });
+      this.event(`⚠️ Terremoto! O chão tremeu e ${hit ? plural0(hit, 'prédio ficou danificado', 'prédios ficaram danificados') : 'por sorte nada caiu'}. Abrigos e bombeiros por perto ajudam a recuperar.`, 'warn', c0.x, c0.z, 'urgent', true);
+      return { ok: true, n: hit, x: c0.x, z: c0.z };
+    }
+    triggerTornado() {
+      const list = this.buildings.filter(b => ZSTAT[b.kind] && b.cons === 0); if (!list.length) return { ok: false, reason: 'Não há prédios na cidade.' };
+      const t0 = list[Math.floor(Math.random() * list.length)], ang = Math.random() * Math.PI * 2, L = 16, path = []; let hit = 0, trees = 0;
+      for (let k = -L / 2; k <= L / 2; k++) { const x = Math.round(t0.x + Math.cos(ang) * k + Math.sin(k * 0.7) * 0.8), z = Math.round(t0.z + Math.sin(ang) * k); if (!this.inb(x, z)) continue; path.push([x, z]);
+        for (const [dx, dz] of [[0, 0], [1, 0], [0, 1]]) { const xx = x + dx, zz = z + dz; if (!this.inb(xx, zz)) continue; const j = this.idx(xx, zz); if (this.terrain[j] === T.FOREST && Math.random() < 0.6) { this.terrain[j] = T.GRASS; trees++; this.markChunk(xx, zz); } const id = this.bld[j]; if (id >= 0 && this.damageAt(this.bmap.get(id), 0.7)) hit++; } }
+      if (trees) this.dirty.terrain = true;
+      this.pushFx({ type: 'tornado', path, t: 14 });
+      this.event(`🌪️ Tornado! Ele cruzou a cidade e ${hit ? `danificou ${plural0(hit, 'prédio', 'prédios')}` : 'por sorte não derrubou nada'}${trees ? ` e arrancou ${trees} árvores` : ''}.`, 'warn', t0.x, t0.z, 'urgent', true);
+      return { ok: true, n: hit, x: t0.x, z: t0.z };
+    }
+    triggerMeteor() {
+      const list = this.buildings.filter(b => b.cons === 0); if (!list.length) return { ok: false, reason: 'Não há prédios na cidade.' };
+      const m0 = list[Math.floor(Math.random() * list.length)], cx = m0.x, cz = m0.z; let gone = 0, hit = 0;
+      for (const b of [...this.buildings]) { const d = Math.hypot(b.x - cx, b.z - cz); if (d <= 1.6 && ZSTAT[b.kind] && this.cov.shelter[this.idx(b.x, b.z)] < 0.5) { this.removeBuilding(b); gone++; } else if (d <= 4.5 && this.damageAt(b, 0.75)) hit++; }
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const x = cx + dx, z = cz + dz; if (!this.inb(x, z)) continue; const j = this.idx(x, z); if (this.bld[j] < 0 && !this.road[j] && this.terrain[j] !== T.WATER) { this.terrain[j] = T.SAND; this.zone[j] = 0; this.markChunk(x, z); } }
+      this.dirty.terrain = true; this.dirty.zones = true;
+      this.pushFx({ type: 'meteor', x: cx, z: cz, t: 5 });
+      this.event(`☄️ Meteoro! Caiu na cidade: ${gone ? `${plural0(gone, 'prédio destruído', 'prédios destruídos')} e ` : ''}${plural0(hit, 'prédio danificado', 'prédios danificados')}. Uma cratera ficou no lugar.`, 'warn', cx, cz, 'urgent', true);
+      return { ok: true, n: gone + hit, x: cx, z: cz };
     }
     triggerFire() {
       const list = this.buildings.filter(b => ZSTAT[b.kind] && !b.burning && !b.abandoned && !(b.cons > 0) && b.occ > 0);
@@ -2278,7 +2318,7 @@ const Sim = (function () {
         v: 3, W, H, seed: this.seed, scenario: { ...this.scenario }, name: this.name, money: Math.round(this.money * 100) / 100, tax: this.tax, taxBy: { ...(this.taxBy || {}) },
         month: this.month, year: this.year, stepCount: this.stepCount, maxPop: this.maxPop, nextId: this.nextId,
         terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), oneway: enc(this.oneway), rbt: enc(this.rbt), sigm: enc(this.sigm), rail: enc(this.rail), flood: enc(this.flood), aging: { e: this.elderly, w: this.deadWait, c: this.deathCarry, g: this.graveUse }, road: enc(this.road), owned: enc(this.owned),
-        buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0, b.office ? 1 : 0]),
+        buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0, b.office ? 1 : 0, b.dmg | 0]),
         milestones: this.milestones.slice(), loans: this.loans.map(l => ({ ...l })), demand: { ...this.demand },
         flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, upg: this.upg || {}, works: this.works || {}, missionId: (MISSIONS[this.missionIdx] || {}).id || null, lines: this.lines || [], lineSeq: this.lineSeq || 0, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
         log: this.log.slice(-40), yearLog: this.yearLog || [], view: view || null, savedAt: Date.now(),
@@ -2301,7 +2341,7 @@ const Sim = (function () {
       c.name = data.name || 'Cidade Nova'; c.money = data.money; c.tax = data.tax; c.taxBy = data.taxBy && data.taxBy.R !== undefined ? { ...data.taxBy } : { R: data.tax, C: data.tax, I: data.tax };
       c.month = data.month; c.year = data.year; c.stepCount = data.stepCount || 0; c.maxPop = data.maxPop || 0; c.nextId = data.nextId || 1;
       for (const a of data.buildings) {
-        const b = { id: a[0], kind: a[1], x: a[2], z: a[3], size: a[4], level: a[5], occ: a[6], happy: a[7], age: a[8], abandoned: !!a[9], badMonths: a[10], seed: a[11], rot: a[12] || 0, h: a[13] || 0, burning: !!a[14], fireMonths: a[15] || 0, hand: !!a[16], cons: a[17] || 0, crime: 0, powered: true, watered: true, topIssue: null, truckArrived: false }; if (a[20]) b.office = true; if (a[18] > 0 && a[19] > 0) { b.w = a[18]; b.d = a[19]; }
+        const b = { id: a[0], kind: a[1], x: a[2], z: a[3], size: a[4], level: a[5], occ: a[6], happy: a[7], age: a[8], abandoned: !!a[9], badMonths: a[10], seed: a[11], rot: a[12] || 0, h: a[13] || 0, burning: !!a[14], fireMonths: a[15] || 0, hand: !!a[16], cons: a[17] || 0, crime: 0, powered: true, watered: true, topIssue: null, truckArrived: false }; if (a[20]) b.office = true; if (a[21] > 0) b.dmg = a[21]; if (a[18] > 0 && a[19] > 0) { b.w = a[18]; b.d = a[19]; }
         if (!ZSTAT[b.kind] && !DEFS[b.kind]) continue;
         c.buildings.push(b); c.bmap.set(b.id, b);
         for (let dz = 0; dz < FD(b); dz++) for (let dx = 0; dx < FW(b); dx++) c.bld[c.idx(b.x + dx, b.z + dz)] = b.id;
@@ -4042,6 +4082,14 @@ const R3 = (function () {
         vault(tb, x + 0.12, x + 1.22, z + 0.82, z + 1.88, fh * 1.1, 0.28, [0.82, 0.86, 0.9], [0.6, 0.64, 0.7]);
         for (const [px, pz] of [[0.12, 0.82], [1.18, 0.82], [0.12, 1.84], [1.18, 1.84]]) solidBox(tb, x + px, 0, z + pz, x + px + 0.04, fh * 1.1, z + pz + 0.04, [0.6, 0.64, 0.7]);
         solidBox(tb, x + 0.5, h - 0.02, z + m - 0.01, x + 1.5, h + 0.12, z + m + 0.02, [0.18, 0.3, 0.62]);
+        meta.top = h; break;
+      }
+      case 'shelter': {   // abrigo da defesa civil: bloco de concreto baixo, faixas amarelas e pretas, rampa e antena
+        const m = 0.12, h = fh * 1.1, CON = [0.72, 0.72, 0.7];
+        box(tb, x + m, 0, z + m, x + 1 - m, h, z + 1 - m, { floors: 1, cell: 'plain', color: CON, roofColor: [0.6, 0.6, 0.58], r });
+        for (let k = 0; k < 5; k++) solidBox(tb, x + m + k * 0.152, h - 0.06, z + 1 - m, x + m + k * 0.152 + 0.076, h - 0.01, z + 1 - m + 0.012, k % 2 ? [0.12, 0.12, 0.12] : [0.98, 0.78, 0.1]);
+        solidBox(tb, x + 0.36, 0, z + 1 - m, x + 0.64, h * 0.62, z + 1 - m + 0.015, [0.98, 0.55, 0.1]);
+        solidBox(tb, x + 0.75, h, z + 0.25, x + 0.78, h + 0.45, z + 0.28, [0.6, 0.6, 0.62]); solidBox(tb, x + 0.7, h + 0.4, z + 0.22, x + 0.83, h + 0.43, z + 0.31, [0.9, 0.2, 0.2]);
         meta.top = h; break;
       }
       case 'library': {   // biblioteca: prédio clássico com colunas, escadaria e frontão
@@ -6826,6 +6874,45 @@ const R3 = (function () {
   }
   // achar um morador: de um prédio (casa ou trabalho) ou qualquer um que esteja na rua
   function citOf(bid, any) { let L = cits.filter(c => (c.home && c.home.id === bid) || (c.work && c.work.id === bid)); if (!L.length && any) L = cits.filter(c => c.st === 'go'); if (!L.length && any) L = cits; return L.length ? L[Math.floor(Math.random() * L.length)].id : -1; }
+  // efeitos de desastre: tremor de terra, tornado andando pela cidade e meteoro caindo
+  const dfx = []; let shakeT = 0, shakeAmp = 0; const shakeOff = new THREE.Vector3();
+  function updateDisasterFx(dt) {
+    if (city.fxQueue && city.fxQueue.length) { for (const f of city.fxQueue.splice(0)) startFx(f); }
+    camera.position.sub(shakeOff); shakeOff.set(0, 0, 0);
+    if (shakeT > 0) { shakeT -= dt; const a = shakeAmp * Math.min(1, shakeT); shakeOff.set((Math.random() - 0.5) * a, (Math.random() - 0.5) * a * 0.6, (Math.random() - 0.5) * a); camera.position.add(shakeOff); }
+    for (let k = dfx.length - 1; k >= 0; k--) {
+      const f = dfx[k]; f.age += dt;
+      if (f.type === 'tornado') {
+        const u = Math.min(1, f.age / f.t), P = f.path, fi = u * (P.length - 1), i0 = Math.floor(fi), i1 = Math.min(P.length - 1, i0 + 1), w = fi - i0;
+        const x = P[i0][0] + (P[i1][0] - P[i0][0]) * w - HW + 0.5, z = P[i0][1] + (P[i1][1] - P[i0][1]) * w - HH + 0.5;
+        f.g.position.set(x, 0, z); f.g.rotation.y += dt * 9; f.g.children[1].rotation.y -= dt * 5; const fade = Math.min(1, f.age * 1.5, (f.t - f.age) * 1.5); f.g.scale.set(fade, fade, fade);
+        if (Math.random() < dt * 25) burst(x + (Math.random() - 0.5) * 0.6, 0.2, z + (Math.random() - 0.5) * 0.6, 2);
+        if (f.age >= f.t) { scene.remove(f.g); dfx.splice(k, 1); }
+      } else if (f.type === 'meteor') {
+        const u = Math.min(1, f.age / 1.8), x = f.x - HW + 0.5, z = f.z - HH + 0.5;
+        if (u < 1) { f.g.visible = true; f.g.position.set(x + (1 - u) * 14, 0.3 + (1 - u) * 22, z - (1 - u) * 6); f.g.rotation.x += dt * 6; if (Math.random() < dt * 40) burst(f.g.position.x, f.g.position.y, f.g.position.z, 1); }
+        else if (!f.hit) { f.hit = true; f.g.visible = false; shakeT = 1.6; shakeAmp = 0.45; for (let q = 0; q < 6; q++) burst(x + (Math.random() - 0.5) * 2, 0.3, z + (Math.random() - 0.5) * 2, 18); }
+        if (f.age >= f.t) { scene.remove(f.g); dfx.splice(k, 1); }
+      } else if (f.type === 'quake') {
+        if (Math.random() < dt * 12) burst(f.x - HW + 0.5 + (Math.random() - 0.5) * 10, 0.2, f.z - HH + 0.5 + (Math.random() - 0.5) * 10, 3);
+        if (f.age >= f.t) dfx.splice(k, 1);
+      }
+    }
+  }
+  function startFx(f) {
+    const o = Object.assign({ age: 0 }, f);
+    if (f.type === 'quake') { shakeT = f.t; shakeAmp = 0.35; }
+    else if (f.type === 'tornado' && f.path && f.path.length > 1) {
+      const g = new THREE.Group(), mat = new THREE.MeshLambertMaterial({ color: 0x8a8d93, transparent: true, opacity: 0.62, depthWrite: false });
+      const outer = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 0.12, 4.2, 14, 1, true), mat); outer.position.y = 2.1; g.add(outer);
+      const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.08, 3.8, 10, 1, true), new THREE.MeshLambertMaterial({ color: 0x5d6168, transparent: true, opacity: 0.55, depthWrite: false })); inner.position.y = 1.9; g.add(inner);
+      const cloud = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 1.4, 0.5, 16), new THREE.MeshLambertMaterial({ color: 0x6b6f77, transparent: true, opacity: 0.5, depthWrite: false })); cloud.position.y = 4.3; g.add(cloud);
+      scene.add(g); o.g = g;
+    } else if (f.type === 'meteor') {
+      const g = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45, 0), new THREE.MeshBasicMaterial({ color: 0xff7a1a })); g.visible = false; scene.add(g); o.g = g;
+    } else return;
+    dfx.push(o);
+  }
   // sacos de lixo na calçada dos prédios sem coleta (some quando chega o aterro/reciclagem)
   let bagMesh = null, bagT = 99;
   function updateBags(dt) {
@@ -8598,6 +8685,7 @@ const R3 = (function () {
     else if (mode === 'drive') { updateDrive(dtReal); updateExploreCamera(dtReal); }
     { const t1 = tod + dt / dayLength; if (t1 >= 1) dayN++; tod = t1 % 1; }
     updateBags(dt > 0 ? dt : 0);
+    updateDisasterFx(dtReal);
     if (followAg) { if (!agents.includes(followAg) || followAg.px === undefined) followAg = null; else { const k = Math.min(1, dtReal * 4); cam.tx += (followAg.px - cam.tx) * k; cam.tz += (followAg.pz - cam.tz) * k; updateCamera(); } }
     if (followId >= 0) { const c = cits.find(q => q.id === followId), p = c ? citPos(c) : null; if (!p) followId = -1; else { const k = Math.min(1, dtReal * 4); cam.tx += (p.x - cam.tx) * k; cam.tz += (p.z - cam.tz) * k; updateCamera(); } }
     const nowS = performance.now() / 1000;
@@ -8934,7 +9022,7 @@ const Snd = (function () {
     { id: 'roads', ic: '🛣️', lb: 'Ruas', tools: ['road', 'avenue', 'rail', 'oneway', 'signal', 'rbt', 'bulldoze'] },
     { id: 'zones', ic: '🏘️', lb: 'Zonas', tools: ['zoneR', 'zoneRH', 'zoneC', 'zoneCH', 'zoneO', 'zoneI'] },
     { id: 'energy', ic: '⚡', lb: 'Energia', tools: ['wind', 'solar', 'coal', 'water'] },
-    { id: 'services', ic: '🏛️', lb: 'Serviços', tools: ['police', 'fire', 'school', 'library', 'highschool', 'hospital', 'university', 'bus', 'busline', 'tramline', 'metro', 'metroline', 'trainst', 'trainline', 'port', 'cruise', 'airport', 'landfill', 'recycling', 'cemetery', 'cargo'] },
+    { id: 'services', ic: '🏛️', lb: 'Serviços', tools: ['police', 'fire', 'shelter', 'school', 'library', 'highschool', 'hospital', 'university', 'bus', 'busline', 'tramline', 'metro', 'metroline', 'trainst', 'trainline', 'port', 'cruise', 'airport', 'landfill', 'recycling', 'cemetery', 'cargo'] },
     { id: 'leisure', ic: '🌳', lb: 'Lazer', tools: ['park', 'plaza', 'fountain', 'playground', 'garden', 'parking', 'promenade', 'monument', 'lighthouse', 'museum', 'stadium', 'amusement', 'zoo'] },
     { id: 'buildings', ic: '🏗️', lb: 'Prédios', tools: ['hR1', 'hR2', 'hR3', 'hC1', 'hC2', 'hC3', 'hI1', 'hI2', 'hI3'] },
     { id: 'terrain', ic: '⛰️', lb: 'Terreno', tools: ['land', 'grass', 'sand', 'trees', 'raise', 'lower', 'dig', 'fill'] },
@@ -8960,7 +9048,7 @@ const Snd = (function () {
     zoneCH: { ic: '🏬', lb: 'Centro comercial', cost: 4, hint: 'Alta densidade: lojas que viram galerias e torres comerciais conforme a cidade cresce. Passe por cima de lojas para mudar a densidade.' },
     zoneI: { ic: '🏭', lb: 'Indústria', cost: 4, hint: 'Marque a área com dois toques e confirme ($4 por quadra). Muitos empregos, mas polui: deixe longe das casas.' },
     wind: { ic: '🌬️' }, solar: { ic: '☀️' }, coal: { ic: '🏭' }, water: { ic: '💧' },
-    police: { ic: '👮' }, fire: { ic: '🚒' }, school: { ic: '🏫' }, highschool: { ic: '🎒' }, library: { ic: '📚' }, hospital: { ic: '🏥' }, university: { ic: '🎓' }, bus: { ic: '🚌' }, metro: { ic: '🚇' }, trainst: { ic: '🚉' }, landfill: { ic: '🗑️' }, cemetery: { ic: '🪦' }, recycling: { ic: '♻️' }, cargo: { ic: '🚂' },
+    police: { ic: '👮' }, fire: { ic: '🚒' }, shelter: { ic: '🛡️' }, school: { ic: '🏫' }, highschool: { ic: '🎒' }, library: { ic: '📚' }, hospital: { ic: '🏥' }, university: { ic: '🎓' }, bus: { ic: '🚌' }, metro: { ic: '🚇' }, trainst: { ic: '🚉' }, landfill: { ic: '🗑️' }, cemetery: { ic: '🪦' }, recycling: { ic: '♻️' }, cargo: { ic: '🚂' },
     airport: { ic: '✈️' }, port: { ic: '⚓' }, cruise: { ic: '🛳️' }, amusement: { ic: '🎡' }, zoo: { ic: '🦒' }, museum: { ic: '🏛️' }, monument: { ic: '🗽' }, lighthouse: { ic: '🗼' },
     park: { ic: '🌳' }, plaza: { ic: '⛲' }, fountain: { ic: '💦' }, playground: { ic: '🛝' }, garden: { ic: '🌷' }, parking: { ic: '🅿️' }, promenade: { ic: '🏖️' }, stadium: { ic: '🏟️' },
     hR1: { ic: '🏠' }, hR2: { ic: '🏡' }, hR3: { ic: '🏢' }, hC1: { ic: '🏪' }, hC2: { ic: '🏬' }, hC3: { ic: '🏙️' }, hI1: { ic: '🏭' }, hI2: { ic: '🏭' }, hI3: { ic: '🔬' },
@@ -10118,7 +10206,7 @@ const Snd = (function () {
   // tudo que pede atenção agora, com Ir (leva até o lugar) e Resolver (abre a ferramenta certa)
   const ISSUE_FIX = [
     [/energia/i, 'energy', 'wind'], [/água/i, 'energy', 'water'], [/lixo/i, 'services', 'landfill'], [/saúde|hospital|doen/i, 'services', 'hospital'],
-    [/estudo|educa|escola/i, 'services', 'school'], [/polícia|crime|crimin/i, 'services', 'police'], [/bombeiro|incênd/i, 'services', 'fire'],
+    [/estudo|educa|escola/i, 'services', 'school'], [/polícia|crime|crimin/i, 'services', 'police'], [/desastre/i, 'services', 'shelter'], [/bombeiro|incênd/i, 'services', 'fire'],
     [/ônibus|transporte|metrô/i, 'services', 'bus'], [/parque|lazer|praça/i, 'leisure', 'park'], [/cemit/i, 'services', 'cemetery'],
     [/emprego|desempreg/i, 'zones', 'zoneI'], [/imposto/i, null, null, 'budget'], [/poluição|barulho/i, null, null, 'maps', 'pollution'], [/trânsito/i, null, null, 'maps', 'jam'],
   ];
@@ -10266,8 +10354,8 @@ const Snd = (function () {
       <label class="field">Avisos na tela<select id="opt-notify"><option value="important" ${(st.notify || 'important') === 'important' ? 'selected' : ''}>Só os importantes (conquistas, pedidos e incêndios)</option><option value="all" ${st.notify === 'all' ? 'selected' : ''}>Todos</option><option value="fires" ${st.notify === 'fires' ? 'selected' : ''}>Só incêndios</option></select></label>
       <p class="sub small">Tudo o que acontece fica guardado no 📰 Notícias, com um contador do que você ainda não viu.</p>
       <label class="switch"><input type="checkbox" id="opt-autopause" ${st.autoPause !== false ? 'checked' : ''}><span>Pausar sozinho em emergências (incêndio sem bombeiros, enchente, incêndio grande)</span></label>
-      <label class="switch"><input type="checkbox" id="opt-dis" ${c.flags.disasters ? 'checked' : ''}><span>Desastres (enchentes e incêndios grandes, de vez em quando)</span></label>
-      ${c.flags.disasters ? '<div class="actions"><button class="btn small ghost" id="m-flood">🌊 Provocar enchente</button><button class="btn small ghost" id="m-bigfire">🔥 Provocar incêndio</button></div>' : ''}
+      <label class="switch"><input type="checkbox" id="opt-dis" ${c.flags.disasters ? 'checked' : ''}><span>Desastres (enchente, incêndio, terremoto, tornado e, bem raro, meteoro)</span></label>
+      ${c.flags.disasters ? '<div class="actions"><button class="btn small ghost" id="m-flood">🌊 Enchente</button><button class="btn small ghost" id="m-bigfire">🔥 Incêndio</button><button class="btn small ghost" id="m-quake">⚠️ Terremoto</button><button class="btn small ghost" id="m-tornado">🌪️ Tornado</button><button class="btn small ghost" id="m-meteor">☄️ Meteoro</button></div>' : ''}
       <label class="switch"><input type="checkbox" id="opt-sfx" ${st.sfx ? 'checked' : ''}><span>Efeitos sonoros</span></label>
       <label class="switch"><input type="checkbox" id="opt-music" ${st.music ? 'checked' : ''}><span>Música e ambiente</span></label>
       <label class="switch"><input type="checkbox" id="opt-shadows" ${st.shadows ? 'checked' : ''}><span>Sombras (desligue se travar)</span></label>
@@ -10279,7 +10367,7 @@ const Snd = (function () {
     return {
       title: 'Menu', html, after: body => {
         const dis = body.querySelector('#opt-dis'); dis.addEventListener('change', () => { c.flags.disasters = dis.checked; state.dbDirty = true; renderPanel(); });
-        for (const [id, fn] of [['#m-flood', 'triggerFlood'], ['#m-bigfire', 'triggerFire']]) { const el = body.querySelector(id); if (el) el.addEventListener('click', () => { const r = c[fn](); if (!r.ok) { toast(r.reason, 'warn'); return; } closePanel(); state.dbDirty = true; R3.centerOn(r.x, r.z); }); }
+        for (const [id, fn] of [['#m-flood', 'triggerFlood'], ['#m-bigfire', 'triggerFire'], ['#m-quake', 'triggerQuake'], ['#m-tornado', 'triggerTornado'], ['#m-meteor', 'triggerMeteor']]) { const el = body.querySelector(id); if (el) el.addEventListener('click', () => { const r = c[fn](); if (!r.ok) { toast(r.reason, 'warn'); return; } closePanel(); state.dbDirty = true; R3.centerOn(r.x, r.z); }); }
         const name = body.querySelector('#city-name-input');
         name.addEventListener('change', () => { c.name = name.value.trim() || 'Cidade Nova'; state.dbDirty = true; updateHUD(); });
         body.querySelector('#m-save').addEventListener('click', () => { saveLocal(); scheduleCloudSave(true); toast('Cidade salva.', 'good', 2000); sfx('money'); });
