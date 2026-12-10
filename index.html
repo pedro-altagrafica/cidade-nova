@@ -333,6 +333,8 @@ body.intro-on #hud, body.intro-on #toolbar, body.intro-on #hint, body.intro-on #
   body.panel-on #subbar { display: none; }
   body.panel-on #panel { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
   body.panel-on #undo-btn { display: none; }
+  #modal { align-items: flex-end; background: rgba(4, 7, 12, 0.28); padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+  .modal-card { max-height: 58vh; background: color-mix(in srgb, var(--glass-2) 88%, transparent); }
 }
 
 </style>
@@ -9011,7 +9013,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v":78,"date":"2026-11-30","notes":["Correção da mão única: carros que já estavam na rua (ou estacionados virados para o outro lado) quando você criava a mão única continuavam andando contra a seta. Agora eles refazem o caminho na hora e saem da vaga no sentido certo.","🚦 Nova ferramenta Semáforo (em Ruas): toque num cruzamento para escolher Automático → Com semáforo ($150) → Sem semáforo. Você decide onde o sinal ajuda e onde só atrapalha.","🚦 Menos semáforo travando bairro: rua lateral que sai numa rua maior (formato T) não tem mais semáforo, quem sai da lateral espera a vez e a rua principal não para a cada 3 quadras. Em cruzamentos de ruas comuns muito colados (até 3 quadras), fica só um semáforo sim, outro não; cruzamento com avenida continua sempre com sinal. Nos testes, o bairro com ruas a cada 3 quadras passou cerca de 25% mais carros (rua comum) e 9% mais (avenida).","🌉 Pontes de trem de verdade: estrutura de ferro treliçada dos dois lados, pilares de concreto com viga de apoio, e rampa suave com aterro nas margens (sem o degrau de antes)."]};
+  const APP_VERSION = {"v": 95, "date": "2026-12-10", "notes": ["Painéis no celular viram uma gaveta baixa e translúcida: toque no título para expandir; a câmera centraliza a cidade acima dela. Avisos grandes (como novo título da cidade) também aparecem embaixo.", "Começo de jogo mais leve: a manutenção cresce com o porte da cidade, e o ⚠️ avisa quando o mês fecha no vermelho.", "🌉 Viaduto (em Ruas): num cruzamento de 4 ruas, uma passa por cima da outra.", "Desastres novos: terremoto, tornado e meteoro, com prédios danificados que se recuperam. Novo 🛡️ Abrigo.", "Estações do ano: neve no inverno (dá para desligar no Menu), outono alaranjado, primavera florida.", "Ensino em níveis: 🏫 fundamental, 🎒 médio, 🎓 universidade e 📚 biblioteca.", "Seguir um morador (Menu → 👤): idade, humor, pensamento e o diário do dia. Toque numa ambulância, viatura ou caminhão de lixo para ver o que faz.", "🏗️ Obras: melhorias dos serviços (frota, rondas, helicópteros) e grandes obras da cidade.", "Serviços podem ser construídos no lugar de casas e lojas. O ⚠️ mostra onde zonear, cobertura de bombeiros/polícia, poluição, abandonos, cruzamentos congestionados e a meta atual.", "Resumo do ano, notícias repetidas agrupadas, cemitérios com 1.000 vagas e demolição de trilhos."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
