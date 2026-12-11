@@ -425,7 +425,7 @@ const Sim = (function () {
   const ROADS = {
     1: { name: 'Rua', cost: 10, upkeep: 1, cap: 100, bridge: 60 },
     2: { name: 'Avenida', cost: 25, upkeep: 2, cap: 300, bridge: 120 },
-    3: { name: 'Rodovia', cost: 0, upkeep: 0, cap: 600, bridge: 0 },
+    3: { name: 'Rodovia', cost: 80, upkeep: 0, cap: 600, bridge: 320 },
   };
   // conselheiro: o que fazer com cada problema
   // leis municipais: efeito na cidade inteira em troca de um custo mensal (fixo + por habitante)
@@ -754,7 +754,7 @@ const Sim = (function () {
       this.rail = new Uint8Array(N);     // trilho de trem (pode cruzar rua: passagem de nível)
       this.oneway = new Uint8Array(N);   // mão única: 0 = mão dupla; 1 = +x, 2 = −x, 3 = +z, 4 = −z
       this.rbt = new Uint8Array(N);      // rotatória no cruzamento
-      this.ovp = new Uint8Array(N);      // viaduto no cruzamento: 1 = rua norte-sul passa por cima, 2 = leste-oeste por cima
+      this.ovp = new Uint8Array(N); this.hwOwn = new Uint8Array(N);      // viaduto no cruzamento: 1 = rua norte-sul passa por cima, 2 = leste-oeste por cima
       this.sigm = new Uint8Array(N);     // semáforo escolhido pelo jogador: 0 automático, 1 sempre com, 2 sempre sem     // densidade escolhida: 0 = mista (zonas antigas), 1 = baixa (casas e lojinhas), 2 = alta (prédios)
       this.road = new Uint8Array(N);
       // ruas desenhadas em curva: número do traçado em cada quadra (0 = rua comum, reta) e os traçados desenhados
@@ -997,9 +997,10 @@ const Sim = (function () {
       type = type || 1;
       if (!this.inb(x, z)) return { ok: false };
       const i = this.idx(x, z);
+      if (type === 3) return this.placeHighway(x, z);
       if (!this.isOwned(x, z)) return { ok: false, reason: 'Compre este terreno primeiro (categoria Terreno).' };
       if (this.road[i] === type) return { ok: true, nothing: true };
-      if (this.road[i] === 3 || type === 3) return { ok: false, reason: 'A rodovia é do estado: ligue suas ruas nela.' };
+      if (this.road[i] === 3) return { ok: false, reason: 'A rodovia é do estado: ligue suas ruas nela.' };
       if (this.bld[i] >= 0) return { ok: false, reason: 'Demolir o prédio primeiro.' };
       const bridge = this.terrain[i] === T.WATER;
       const cost = this.road[i] ? Math.max(0, (bridge ? ROADS[type].bridge : ROADS[type].cost) - (bridge ? ROADS[this.road[i]].bridge : ROADS[this.road[i]].cost)) : (bridge ? ROADS[type].bridge : ROADS[type].cost);
@@ -1012,6 +1013,21 @@ const Sim = (function () {
       return { ok: true, bridge };
     }
 
+    // extensão da rodovia: precisa encostar na rodovia que já existe; pode passar fora do seu terreno (a obra é com o estado)
+    hwAdj(i) { const x = i % W, z = (i / W) | 0; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, zz = z + dz; if (this.inb(xx, zz) && this.road[this.idx(xx, zz)] === 3) return true; } return false; }
+    placeHighway(x, z) {
+      const i = this.idx(x, z);
+      if (this.road[i] === 3) return { ok: true, nothing: true };
+      if (!this.hwAdj(i)) return { ok: false, reason: 'A extensão da rodovia precisa começar encostada na rodovia que já existe.' };
+      if (this.bld[i] >= 0) return { ok: false, reason: 'Demolir o prédio primeiro.' };
+      if (this.rail && this.rail[i]) return { ok: false, reason: 'Aqui tem trilho.' };
+      if (this.road[i] && (this.roadDeg(i) > 2)) return { ok: false, reason: 'A rodovia não pode passar por cima de um cruzamento.' };
+      const bridge = this.terrain[i] === T.WATER, cost = bridge ? ROADS[3].bridge : ROADS[3].cost;
+      if (this.money < cost) return { ok: false, reason: 'Dinheiro insuficiente.' };
+      this.money -= cost; this.road[i] = 3; if (!this.hwOwn) this.hwOwn = new Uint8Array(N); this.hwOwn[i] = 1;
+      if (this.zone[i]) { this.zone[i] = 0; this.dirty.zones = true; }
+      this.clearForest(i); this.markRoad(x, z); return { ok: true, bridge };
+    }
     placeRail(x, z) {
       if (!this.inb(x, z)) return { ok: false };
       for (const l of this.lines || []) if (l.cutWarn) l.cutWarn = false;
@@ -1142,7 +1158,7 @@ const Sim = (function () {
         return { ok: true, what: 'rail' };
       }
       if (this.road[i]) {
-        if (this.road[i] === 3) return { ok: false, reason: 'A rodovia é do estado: não pode ser demolida.' };
+        if (this.road[i] === 3 && !(this.hwOwn && this.hwOwn[i])) return { ok: false, reason: 'A rodovia original é do estado: não pode ser demolida (só as extensões que você fez).' };
         if (this.money < DEFS.bulldoze.cost) return { ok: false, reason: 'Dinheiro insuficiente.' };
         this.money -= DEFS.bulldoze.cost;
         this.road[i] = 0; this.curveOf[i] = 0; this.oneway[i] = 0; this.rbt[i] = 0; this.ovp[i] = 0; this.markRoad(x, z); this.dirty.buildings = true;
@@ -2358,10 +2374,10 @@ const Sim = (function () {
 
     /* --- salvar / carregar --- */
     serialize(view) {
-      return {
+      return { slotId: this.slotId || null, 
         v: 3, W, H, seed: this.seed, scenario: { ...this.scenario }, name: this.name, money: Math.round(this.money * 100) / 100, tax: this.tax, taxBy: { ...(this.taxBy || {}) },
         month: this.month, year: this.year, stepCount: this.stepCount, maxPop: this.maxPop, nextId: this.nextId,
-        terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), oneway: enc(this.oneway), rbt: enc(this.rbt), ovp: enc(this.ovp), sigm: enc(this.sigm), rail: enc(this.rail), flood: enc(this.flood), aging: { e: this.elderly, w: this.deadWait, c: this.deathCarry, g: this.graveUse }, road: enc(this.road), owned: enc(this.owned),
+        terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), oneway: enc(this.oneway), rbt: enc(this.rbt), ovp: enc(this.ovp), hwOwn: enc(this.hwOwn), sigm: enc(this.sigm), rail: enc(this.rail), flood: enc(this.flood), aging: { e: this.elderly, w: this.deadWait, c: this.deathCarry, g: this.graveUse }, road: enc(this.road), owned: enc(this.owned),
         buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0, b.office ? 1 : 0, b.dmg | 0]),
         milestones: this.milestones.slice(), loans: this.loans.map(l => ({ ...l })), demand: { ...this.demand },
         flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, upg: this.upg || {}, works: this.works || {}, missionId: (MISSIONS[this.missionIdx] || {}).id || null, lines: this.lines || [], lineSeq: this.lineSeq || 0, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
@@ -2380,7 +2396,7 @@ const Sim = (function () {
       if (data.v === 1) data = City.migrateV1(data);
       if ((data.v !== 2 && data.v !== 3) || data.W !== W || data.H !== H) throw new Error('Arquivo de cidade inválido.');
       const c = new City(data.seed, data.scenario);
-      dec(data.terrain, c.terrain); dec(data.height, c.height); dec(data.zone, c.zone); if (data.dens) dec(data.dens, c.dens); if (data.oneway) dec(data.oneway, c.oneway); if (data.rail) dec(data.rail, c.rail); if (data.sigm) dec(data.sigm, c.sigm); if (data.flood) dec(data.flood, c.flood); if (data.aging) { c.elderly = data.aging.e || 0.1; c.deadWait = data.aging.w || 0; c.deathCarry = data.aging.c || 0; c.graveUse = data.aging.g || {}; } if (data.rbt) dec(data.rbt, c.rbt); if (data.ovp) dec(data.ovp, c.ovp); dec(data.road, c.road); dec(data.owned, c.owned);
+      dec(data.terrain, c.terrain); dec(data.height, c.height); dec(data.zone, c.zone); if (data.dens) dec(data.dens, c.dens); if (data.oneway) dec(data.oneway, c.oneway); if (data.rail) dec(data.rail, c.rail); if (data.sigm) dec(data.sigm, c.sigm); if (data.flood) dec(data.flood, c.flood); if (data.aging) { c.elderly = data.aging.e || 0.1; c.deadWait = data.aging.w || 0; c.deathCarry = data.aging.c || 0; c.graveUse = data.aging.g || {}; } if (data.rbt) dec(data.rbt, c.rbt); if (data.ovp) dec(data.ovp, c.ovp); if (data.hwOwn) dec(data.hwOwn, c.hwOwn); dec(data.road, c.road); dec(data.owned, c.owned);
       c.recomputeWaterDist();
       c.name = data.name || 'Cidade Nova'; c.money = data.money; c.tax = data.tax; c.taxBy = data.taxBy && data.taxBy.R !== undefined ? { ...data.taxBy } : { R: data.tax, C: data.tax, I: data.tax };
       c.month = data.month; c.year = data.year; c.stepCount = data.stepCount || 0; c.maxPop = data.maxPop || 0; c.nextId = data.nextId || 1;
@@ -2405,7 +2421,7 @@ const Sim = (function () {
       c.computeStats(); c.computeTraffic(); c.recomputePollution(); c.recomputeLandValue(); c.computeUtilities(); c.computeIssues();
       c.dirty = { terrain: true, roads: new Set(), lamps: true, trees: true, zones: true, chunks: new Set(), coverage: false, buildings: true, overlay: true, fog: true };
       for (let i = 0; i < CX * CX; i++) { c.dirty.chunks.add(i); c.dirty.roads.add(i); }
-      return c;
+      c.slotId = data.slotId || null; return c;
     }
 
     // saves da versão 1 (mapa 48×48) entram no centro do mapa novo
@@ -9013,7 +9029,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v": 95, "date": "2026-12-10", "notes": ["Painéis no celular viram uma gaveta baixa e translúcida: toque no título para expandir; a câmera centraliza a cidade acima dela. Avisos grandes (como novo título da cidade) também aparecem embaixo.", "Começo de jogo mais leve: a manutenção cresce com o porte da cidade, e o ⚠️ avisa quando o mês fecha no vermelho.", "🌉 Viaduto (em Ruas): num cruzamento de 4 ruas, uma passa por cima da outra.", "Desastres novos: terremoto, tornado e meteoro, com prédios danificados que se recuperam. Novo 🛡️ Abrigo.", "Estações do ano: neve no inverno (dá para desligar no Menu), outono alaranjado, primavera florida.", "Ensino em níveis: 🏫 fundamental, 🎒 médio, 🎓 universidade e 📚 biblioteca.", "Seguir um morador (Menu → 👤): idade, humor, pensamento e o diário do dia. Toque numa ambulância, viatura ou caminhão de lixo para ver o que faz.", "🏗️ Obras: melhorias dos serviços (frota, rondas, helicópteros) e grandes obras da cidade.", "Serviços podem ser construídos no lugar de casas e lojas. O ⚠️ mostra onde zonear, cobertura de bombeiros/polícia, poluição, abandonos, cruzamentos congestionados e a meta atual.", "Resumo do ano, notícias repetidas agrupadas, cemitérios com 1.000 vagas e demolição de trilhos."]};
+  const APP_VERSION = {"v": 96, "date": "2026-12-10", "notes": ["🏙️ Minhas cidades (Menu): várias cidades salvas. Nova cidade guarda a atual; dá para abrir, trocar e apagar.", "🛣️ Rodovia (em Ruas): estenda a rodovia a partir dela, até fora do seu terreno.", "Painéis no celular viram uma gaveta baixa e translúcida: toque no título para expandir; a câmera centraliza a cidade acima dela. Avisos grandes (como novo título da cidade) também aparecem embaixo.", "Começo de jogo mais leve: a manutenção cresce com o porte da cidade, e o ⚠️ avisa quando o mês fecha no vermelho.", "🌉 Viaduto (em Ruas): num cruzamento de 4 ruas, uma passa por cima da outra.", "Desastres novos: terremoto, tornado e meteoro, com prédios danificados que se recuperam. Novo 🛡️ Abrigo.", "Estações do ano: neve no inverno (dá para desligar no Menu), outono alaranjado, primavera florida.", "Ensino em níveis: 🏫 fundamental, 🎒 médio, 🎓 universidade e 📚 biblioteca.", "Seguir um morador (Menu → 👤): idade, humor, pensamento e o diário do dia. Toque numa ambulância, viatura ou caminhão de lixo para ver o que faz.", "🏗️ Obras: melhorias dos serviços (frota, rondas, helicópteros) e grandes obras da cidade.", "Serviços podem ser construídos no lugar de casas e lojas. O ⚠️ mostra onde zonear, cobertura de bombeiros/polícia, poluição, abandonos, cruzamentos congestionados e a meta atual.", "Resumo do ano, notícias repetidas agrupadas, cemitérios com 1.000 vagas e demolição de trilhos."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -9128,7 +9144,7 @@ const Snd = (function () {
   const CATS = [
     { id: 'hand', ic: '✋', lb: 'Mover', tools: [] },
     { id: 'demolish', ic: '🚜', lb: 'Demolir', tools: ['bulldoze'] },
-    { id: 'roads', ic: '🛣️', lb: 'Ruas', tools: ['road', 'avenue', 'rail', 'oneway', 'signal', 'rbt', 'overpass', 'bulldoze'] },
+    { id: 'roads', ic: '🛣️', lb: 'Ruas', tools: ['road', 'avenue', 'highway', 'rail', 'oneway', 'signal', 'rbt', 'overpass', 'bulldoze'] },
     { id: 'zones', ic: '🏘️', lb: 'Zonas', tools: ['zoneR', 'zoneRH', 'zoneC', 'zoneCH', 'zoneO', 'zoneI'] },
     { id: 'energy', ic: '⚡', lb: 'Energia', tools: ['wind', 'solar', 'coal', 'water'] },
     { id: 'services', ic: '🏛️', lb: 'Serviços', tools: ['police', 'fire', 'shelter', 'school', 'library', 'highschool', 'hospital', 'university', 'bus', 'busline', 'tramline', 'metro', 'metroline', 'trainst', 'trainline', 'port', 'cruise', 'airport', 'landfill', 'recycling', 'cemetery', 'cargo'] },
@@ -9140,6 +9156,7 @@ const Snd = (function () {
   const TOOLS = {
     hand: { ic: '✋', lb: 'Mover', hint: 'Arraste para mover a câmera e toque num quarteirão para ver detalhes. Dois dedos (ou botão direito) giram e dão zoom.' },
     road: { ic: '🛣️', lb: 'Rua', cost: 10, hint: 'Toque onde a rua começa, onde termina, e de novo no fim para construir ($10 por quadra, $60 sobre a água = ponte). Se o fim não estiver alinhado, a rua sai em curva: o botão ⌒ troca entre curva, reta inclinada e esquina.' },
+    highway: { ic: '🛣️', lb: 'Rodovia', cost: 80, hint: 'Estende a rodovia: comece encostado nela e arraste ($80 por quadra, $320 sobre a água). Pode sair do seu terreno, até a borda do mapa. Rodovia tem muita capacidade, mas ruas só se ligam nela pelos lados.' },
     avenue: { ic: '🛤️', lb: 'Avenida', cost: 25, hint: 'Avenida: 3× mais capacidade de trânsito ($25 por quadra, $120 sobre a água). Desenhe por cima de ruas para alargar.' },
     busline: { ic: '🚏', lb: 'Linha de ônibus', cost: 500, hint: 'Toque nos pontos de ônibus na ordem do trajeto e, para fechar, de novo no primeiro ($500 a linha, mais manutenção por ônibus). Os ônibus fazem o circuito em ordem. Toque em Linhas no ponto de ônibus para ver e ajustar.' },
     tramline: { ic: '🚋', lb: 'Linha de VLT', cost: 2000, hint: 'VLT (bonde moderno): toque nos pontos de ônibus na ordem e de novo no primeiro para fechar ($2000). Os trilhos aparecem na rua e o VLT leva o dobro de gente do ônibus, embarcando mais rápido.' },
@@ -9175,7 +9192,7 @@ const Snd = (function () {
   const toolName = id => (TOOLS[id] && TOOLS[id].lb) || (DEFS[id] && DEFS[id].name) || (HAND[id] && HAND[id].name) || (TERRA[id] && TERRA[id].name) || id;
   const toolCost = id => (TOOLS[id] && TOOLS[id].cost) || (DEFS[id] && DEFS[id].cost) || (HAND[id] && HAND[id].cost) || (TERRA[id] && TERRA[id].cost) || 0;
   const isPlaceTool = id => !!(DEFS[id] && DEFS[id].size) || !!HAND[id];
-  const isLineTool = id => id === 'road' || id === 'avenue' || id === 'rail';
+  const isLineTool = id => id === 'road' || id === 'avenue' || id === 'highway' || id === 'rail';
   const isRectTool = id => !!ZONE_OF[id] || id === 'bulldoze' || !!TERRA[id];
   const isBuildTool = id => isPlaceTool(id) || isLineTool(id) || isRectTool(id);
 
@@ -9367,6 +9384,7 @@ const Snd = (function () {
     const c = state.city;
     if (tool === 'road') return c.placeRoad(x, z, 1);
     if (tool === 'avenue') return c.placeRoad(x, z, 2);
+    if (tool === 'highway') return c.placeRoad(x, z, 3);
     if (tool === 'rail') return c.placeRail(x, z);
     if (ZONE_OF[tool]) return c.setZone(x, z, ZONE_OF[tool], DENS_OF[tool]);
     if (tool === 'bulldoze') return c.bulldoze(x, z);
@@ -9395,6 +9413,7 @@ const Snd = (function () {
   function applyTiles(tool, tiles) { return withUndo(toolName(tool), () => applyTiles0(tool, tiles)); }
   function applyTiles0(tool, tiles) {
     let done = 0, fails = 0, reason = null, bridge = false;
+    if (tool === 'highway') { const c = state.city, ti = tiles.filter(t => c.inb(t.x, t.z)); if (ti.length && !c.hwAdj(c.idx(ti[0].x, ti[0].z)) && c.road[c.idx(ti[0].x, ti[0].z)] !== 3) tiles = ti.slice().reverse(); }
     for (const t of tiles) {
       const r = applyAt(tool, t.x, t.z);
       if (r.ok) { if (!r.nothing) done++; if (r.bridge) bridge = true; }
@@ -9448,12 +9467,21 @@ const Snd = (function () {
       return { count: 1, cost: cost + (chk.extra || 0), ok: chk.ok, reason: chk.ok ? null : (chk.reason || 'Não dá para construir aqui.'), name: chk.clear ? `${name} (no lugar de ${plural(chk.clear.length, 'imóvel', 'imóveis')})` : name };
     }
     if (pd.chain && !pd.b) return { count: 0, cost: 0, ok: false, reason: null, name, chain: true };
-    const tiles = pendingTiles(pd);
+    let tiles = pendingTiles(pd);
     let count = 0, cost = 0, blocked = 0, reason = null; const seen = new Set();
-    const type = tool === 'avenue' ? 2 : 1;
+    const type = tool === 'avenue' ? 2 : tool === 'highway' ? 3 : 1; const hwSet = new Set();
+    if (tool === 'highway') { // ordem: a partir da ponta que encosta na rodovia
+      const ti = tiles.filter(t => c.inb(t.x, t.z)); if (ti.length && !c.hwAdj(c.idx(ti[0].x, ti[0].z)) && c.road[c.idx(ti[0].x, ti[0].z)] !== 3 && (c.hwAdj(c.idx(ti[ti.length - 1].x, ti[ti.length - 1].z)) || c.road[c.idx(ti[ti.length - 1].x, ti[ti.length - 1].z)] === 3)) tiles = ti.reverse(); }
     for (const t of tiles) {
       if (!c.inb(t.x, t.z)) continue;
       const i = c.idx(t.x, t.z);
+      if (tool === 'highway') {
+        if (c.road[i] === 3) { hwSet.add(i); continue; }
+        const adj = c.hwAdj(i) || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => hwSet.has(c.idx(t.x + dx, t.z + dz)));
+        if (!adj) { blocked++; reason = reason || 'Comece a rodovia encostada na rodovia que já existe.'; continue; }
+        if (c.bld[i] >= 0 || (c.rail && c.rail[i])) { blocked++; reason = reason || 'Demolir o que está no caminho primeiro.'; continue; }
+        hwSet.add(i); cost += c.terrain[i] === T.WATER ? ROADS[3].bridge : ROADS[3].cost; count++; continue;
+      }
       if (!c.isOwned(t.x, t.z)) { blocked++; reason = reason || 'Compre este terreno primeiro (categoria Terreno).'; continue; }
       if (tool === 'rail') {
         if (c.rail[i]) continue;
@@ -9476,7 +9504,7 @@ const Snd = (function () {
       } else if (tool === 'bulldoze') {
         if (c.bld[i] >= 0) { const id = c.bld[i]; if (seen.has(id)) continue; seen.add(id); const b = c.bmap.get(id); cost += DEFS.bulldoze.cost * (b ? (b.w ? b.w * b.d : b.size * b.size) : 1); count++; }
         else if (c.rail && c.rail[i]) { cost += DEFS.bulldoze.cost; count++; }
-        else if (c.road[i]) { if (c.road[i] === 3) { blocked++; reason = reason || 'A rodovia é do estado: não pode ser demolida.'; continue; } cost += DEFS.bulldoze.cost; count++; }
+        else if (c.road[i]) { if (c.road[i] === 3 && !(c.hwOwn && c.hwOwn[i])) { blocked++; reason = reason || 'A rodovia original é do estado: não pode ser demolida.'; continue; } cost += DEFS.bulldoze.cost; count++; }
         else if (c.zone[i]) count++;
         else if (c.terrain[i] === T.FOREST) { cost += DEFS.bulldoze.cost; count++; }
       } else if (TERRA[tool]) {
@@ -9987,7 +10015,7 @@ const Snd = (function () {
   new ResizeObserver(() => syncInset()).observe(document.getElementById('panel'));
   function renderPanel() {
     const body = $('#panel-body'), title = $('#panel-title');
-    const map = { todo: renderTodo, lines: renderLines, hood: renderHood, cit: renderCit, info: renderInfo, budget: renderBudget, invest: renderInvest, maps: renderMaps, style: renderStyle, menu: renderMenu, missions: renderMissions, news: renderNews };
+    const map = { todo: renderTodo, lines: renderLines, hood: renderHood, cit: renderCit, info: renderInfo, budget: renderBudget, invest: renderInvest, cities: renderCities, maps: renderMaps, style: renderStyle, menu: renderMenu, missions: renderMissions, news: renderNews };
     const fn = map[state.panel]; if (!fn) return;
     const r = fn(state.panelArg);
     title.textContent = r.title; body.innerHTML = r.html;
@@ -10462,6 +10490,7 @@ const Snd = (function () {
         <button class="btn ghost" id="m-person">👤 Seguir um morador</button>
         <button class="btn ghost" id="m-rain">${raining ? '🌤️ Parar a chuva' : (c.season && c.season() === 'inverno' && st.snow !== false ? '🌨️ Fazer nevar' : '🌧️ Fazer chover')}</button>
         <button class="btn ghost" id="m-snow">${st.snow === false ? '❄️ Ligar neve no inverno' : '🌴 Desligar neve (clima tropical)'}</button>
+        <button class="btn" id="m-cities">🏙️ Minhas cidades</button>
         <button class="btn ghost" id="m-export">Exportar cidade</button>
         <button class="btn ghost" id="m-import">Importar cidade</button>
         <button class="btn ghost" id="m-new">Nova cidade</button>
@@ -10492,6 +10521,7 @@ const Snd = (function () {
         body.querySelector('#m-snow').addEventListener('click', () => { st.snow = st.snow === false ? true : false; saveSettings(); toast(st.snow ? '❄️ Neve ligada: no inverno (jun–ago) pode nevar.' : '🌴 Clima tropical: sem neve.', 'info'); renderPanel(); });
         body.querySelector('#m-person').addEventListener('click', () => { const id = R3.citOf(-1, true); if (id < 0) { toast('Ainda não há moradores andando pela cidade.', 'info'); return; } R3.followCit(id); openPanel('cit', id); });
         body.querySelector('#m-rain').addEventListener('click', () => { const on = R3.getRain() > 0.05; R3.setRain(on ? 0 : 1); sfx('click'); renderPanel(); });
+        body.querySelector('#m-cities').addEventListener('click', () => openPanel('cities'));
         body.querySelector('#m-export').addEventListener('click', exportCity);
         body.querySelector('#m-import').addEventListener('click', importDialog);
         body.querySelector('#m-new').addEventListener('click', newGameDialog);
@@ -10582,7 +10612,7 @@ const Snd = (function () {
   function newGameDialog() {
     const mapOpts = Object.entries(SCENARIOS.map).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('');
     const diffOpts = Object.entries(SCENARIOS.diff).map(([k, d]) => `<option value="${k}" ${k === 'normal' ? 'selected' : ''}>${esc(d.name)} ($ ${d.money.toLocaleString('pt-BR')})</option>`).join('');
-    openModal(`<h2>Nova cidade</h2><p class="sub">A cidade atual será substituída. Salve ou exporte antes, se quiser guardar.</p>
+    openModal(`<h2>Nova cidade</h2><p class="sub">A cidade atual fica guardada em 🏙️ Minhas cidades, para você voltar quando quiser.</p>
       <label class="field">Nome<input id="ng-name" type="text" maxlength="28" value="Cidade Nova"></label>
       <label class="field">Tipo de mapa<select id="ng-map">${mapOpts}</select></label>
       <label class="field">Dificuldade<select id="ng-diff">${diffOpts}</select></label>
@@ -10602,7 +10632,8 @@ const Snd = (function () {
     });
   }
   function startNewCity(seed, name, starter, scen) {
-    const c = new City(seed, scen); c.name = name || 'Cidade Nova';
+    stashCurrent();
+    const c = new City(seed, scen); c.name = name || 'Cidade Nova'; c.slotId = newSlotId();
     if (starter) c.applyStarter();
     adoptCity(c);
     R3.setCam({ tx: 0, tz: 0, yaw: 0.7, pitch: 0.95, dist: 26 }); R3.setTod(0.32);
@@ -10653,6 +10684,7 @@ const Snd = (function () {
         const txt = card.querySelector('#imp-txt').value.trim();
         try {
           const data = JSON.parse(txt); const c = City.deserialize(data);
+          stashCurrent(); c.slotId = newSlotId();
           closeModal(); closePanel(); adoptCity(c); applyView(data.view); saveLocal(); state.dbDirty = true; scheduleCloudSave(true);
           toast('Cidade importada.', 'good');
         } catch (err) { toast('Não consegui ler esse arquivo: ' + (err.message || 'formato inválido.'), 'warn'); }
@@ -10662,7 +10694,70 @@ const Snd = (function () {
 
   /* ---------- salvar / carregar ---------- */
   function saveSettings() { lsSet(SET_KEY, state.settings); }
-  function saveLocal() { return lsSet(SAVE_KEY, state.city.serialize(viewState())); }
+  /* ---------- várias cidades salvas ----------
+     a cidade ativa fica em SAVE_KEY (e no doc 'city' da conta); as outras ficam em SLOT_PRE+id (e em 'city_<id>' na conta).
+     o índice (nome, ano, habitantes, data) fica em SLOTS_KEY e no doc 'slots' da conta. */
+  const SLOTS_KEY = 'cidadenova_slots_v1', SLOT_PRE = 'cidadenova_slot_';
+  const newSlotId = () => 's' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+  function slotsGet() { return lsGet(SLOTS_KEY) || []; }
+  function slotMeta(c, extra) { return Object.assign({ id: c.slotId, name: c.name, pop: (c.stats && c.stats.pop) || 0, year: c.year, savedAt: Date.now(), diff: c.scenario && c.scenario.diff, map: c.scenario && c.scenario.map }, extra || {}); }
+  function slotsPut(meta) { const L = slotsGet().filter(m => m.id !== meta.id); L.push(meta); lsSet(SLOTS_KEY, L); state.slotsDirty = true; return L; }
+  function ensureSlot(c) { if (!c.slotId) c.slotId = newSlotId(); }
+  function saveLocal() { const c = state.city; ensureSlot(c); const data = c.serialize(viewState()); const ok = lsSet(SAVE_KEY, data); slotsPut(slotMeta(c, { local: ok })); state.settings.activeSlot = c.slotId; saveSettings(); return ok; }
+  // guarda a cidade atual na lista (aparelho e conta) antes de trocar
+  function stashCurrent() {
+    const c = state.city; if (!c) return; ensureSlot(c); const data = c.serialize(viewState());
+    const ok = lsSet(SLOT_PRE + c.slotId, data); slotsPut(slotMeta(c, { local: ok }));
+    if (state.cloudDb) state.cloudDb.doc(state.cloudBase + '/city_' + c.slotId).set(data).catch(() => {});
+    if (!ok && !state.cloudDb) toast('Pouco espaço no aparelho: exporte a cidade para não perder.', 'warn');
+  }
+  async function loadSlotData(id) {
+    let d = lsGet(SLOT_PRE + id);
+    if (!d && state.cloudDb) { try { const sn = await state.cloudDb.doc(state.cloudBase + '/city_' + id).get(); if (sn.exists) { const x = sn.data(); if (x && !x.deleted) d = x; } } catch (e) { } }
+    return d;
+  }
+  async function openSlot(id) {
+    if (state.city && state.city.slotId === id) { closePanel(); return; }
+    const data = await loadSlotData(id); if (!data) { toast('Não encontrei essa cidade neste aparelho nem na conta.', 'warn'); return; }
+    let c; try { c = City.deserialize(data); } catch (e) { toast('Não consegui abrir essa cidade.', 'warn'); return; }
+    stashCurrent(); c.slotId = id;
+    try { localStorage.removeItem(SLOT_PRE + id); } catch (e) { }
+    closeModal(); closePanel(); adoptCity(c); applyView(data.view); saveLocal(); state.dbDirty = true; scheduleCloudSave(true);
+    toast(`🏙️ Abrindo ${c.name}.`, 'good');
+  }
+  async function deleteSlot(id) {
+    try { localStorage.removeItem(SLOT_PRE + id); } catch (e) { }
+    lsSet(SLOTS_KEY, slotsGet().filter(m => m.id !== id)); state.slotsDirty = true;
+    if (state.cloudDb) { state.cloudDb.doc(state.cloudBase + '/city_' + id).set({ deleted: true, savedAt: Date.now() }).catch(() => {}); const L = (state.cloudSlots || []).filter(m => m.id !== id); state.cloudSlots = L; state.cloudDb.doc(state.cloudBase + '/slots').set({ list: L, del: [...(state.cloudDel || []), id], savedAt: Date.now() }).catch(() => {}); state.cloudDel = [...(state.cloudDel || []), id]; }
+  }
+  function allSlots() {
+    const m = new Map(); for (const x of state.cloudSlots || []) m.set(x.id, Object.assign({ cloud: true }, x));
+    for (const x of slotsGet()) { const o = m.get(x.id); m.set(x.id, Object.assign({}, o || {}, x, { cloud: !!o || x.cloud, savedAt: Math.max(x.savedAt || 0, (o && o.savedAt) || 0) })); }
+    for (const d of state.cloudDel || []) m.delete(d);
+    const c = state.city; if (c) { ensureSlot(c); m.set(c.slotId, Object.assign({}, m.get(c.slotId) || {}, slotMeta(c), { active: true })); }
+    return [...m.values()].sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0) || (b.savedAt || 0) - (a.savedAt || 0));
+  }
+  function ago(t) { if (!t) return ''; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m / 60)} h` : `há ${Math.round(m / 1440)} dias`; }
+  function renderCities() {
+    const L = allSlots();
+    const DN = { facil: 'Fácil', normal: 'Normal', dificil: 'Difícil' };
+    const html = `<p class="sub">Cada cidade continua de onde parou. Trocar de cidade guarda a atual automaticamente${state.cloudDb ? ', no aparelho e na sua conta' : ''}.</p>
+      ${L.map(m => `<div class="mission" style="margin:8px 0"><div class="row"><span><b>${m.active ? '▶ ' : '🏙️ '}${esc(m.name || 'Cidade')}</b><br><small class="sub">ano ${m.year || 1} · ${(m.pop || 0).toLocaleString('pt-BR')} hab.${m.diff ? ' · ' + (DN[m.diff] || m.diff) : ''}${m.active ? ' · jogando agora' : ' · salva ' + ago(m.savedAt)}</small></span></div>
+        ${m.active ? '' : `<div class="actions"><button class="btn small" data-open="${m.id}">Abrir</button><button class="btn small ghost" data-delc="${m.id}">Apagar</button></div>`}</div>`).join('')}
+      <div class="actions"><button class="btn" id="c-new">➕ Nova cidade</button><button class="btn ghost" id="c-import">Importar</button></div>`;
+    return { title: 'Minhas cidades', html, after: body => {
+      body.querySelectorAll('[data-open]').forEach(el => el.addEventListener('click', () => openSlot(el.dataset.open)));
+      body.querySelectorAll('[data-delc]').forEach(el => el.addEventListener('click', () => {
+        const m = L.find(q => q.id === el.dataset.delc);
+        openModal(`<h2>Apagar ${esc(m.name || 'cidade')}?</h2><p>Ano ${m.year || 1}, ${(m.pop || 0).toLocaleString('pt-BR')} habitantes. Não dá para desfazer.</p><div class="actions"><button class="btn ghost" id="dc-no">Cancelar</button><button class="btn danger" id="dc-yes">Apagar</button></div>`, card => {
+          card.querySelector('#dc-no').addEventListener('click', closeModal);
+          card.querySelector('#dc-yes').addEventListener('click', () => { deleteSlot(m.id); closeModal(); sfx('demolish'); renderPanel(); toast('Cidade apagada.', 'info'); });
+        });
+      }));
+      body.querySelector('#c-new').addEventListener('click', newGameDialog);
+      body.querySelector('#c-import').addEventListener('click', importDialog);
+    } };
+  }
   function loadLocal() { return lsGet(SAVE_KEY); }
 
   async function initCloud() {
@@ -10674,6 +10769,8 @@ const Snd = (function () {
       if (!db || !user) return;
       const uid = await user.id(); if (!uid) return;
       state.cloudDoc = db.doc('data/users/' + uid + '/city');
+      state.cloudDb = db; state.cloudBase = 'data/users/' + uid;
+      try { const si = await db.doc(state.cloudBase + '/slots').get(); if (si.exists) { const x = si.data() || {}; state.cloudSlots = x.list || []; state.cloudDel = x.del || []; } } catch (e) { }
       const snap = await state.cloudDoc.get();
       if (snap.exists) {
         const data = snap.data();
@@ -10681,6 +10778,7 @@ const Snd = (function () {
         if (data && (data.v === 1 || data.v === 2 || data.v === 3) && data.savedAt && data.savedAt > localAt + 30000 && !state.cloudLoadedOnce) {
           const sameCity = state.city && data.seed === state.city.seed;
           if (!state.hasLocalSave || sameCity && data.stepCount >= (state.city.stepCount || 0)) {
+            if (!sameCity && state.city && state.hasLocalSave) stashCurrent();
             adoptCity(City.deserialize(data)); applyView(data.view); state.city.loadedAt = data.savedAt;
             toast('Continuando a cidade salva na sua conta.', 'good');
           } else offerCloudLoad(data);
@@ -10694,7 +10792,7 @@ const Snd = (function () {
     const el = document.createElement('div'); el.className = 'toast act';
     el.innerHTML = `<span>Há uma cidade mais recente salva na sua conta (${esc(data.name || 'cidade')}, ano ${data.year}).</span><button class="btn small" id="cl-yes">Carregar</button><button class="btn small ghost" id="cl-no">Ignorar</button>`;
     $('#toasts').appendChild(el);
-    el.querySelector('#cl-yes').addEventListener('click', () => { try { adoptCity(City.deserialize(data)); applyView(data.view); state.city.loadedAt = data.savedAt; saveLocal(); } catch (e) { toast('Não consegui carregar.', 'warn'); } el.remove(); });
+    el.querySelector('#cl-yes').addEventListener('click', () => { try { stashCurrent(); adoptCity(City.deserialize(data)); applyView(data.view); state.city.loadedAt = data.savedAt; saveLocal(); } catch (e) { toast('Não consegui carregar.', 'warn'); } el.remove(); });
     el.querySelector('#cl-no').addEventListener('click', () => { el.remove(); state.dbDirty = true; });
   }
   function scheduleCloudSave(force) {
@@ -10704,6 +10802,7 @@ const Snd = (function () {
     if (!state.dbDirty && !force) return;
     state.cloudSaving = true; state.dbDirty = false; state.lastCloudSave = now;
     const data = state.city.serialize(viewState());
+    if (state.cloudDb) { const meta = slotMeta(state.city); const L = (state.cloudSlots || []).filter(m => m.id !== meta.id); for (const m of slotsGet()) if (!L.some(q => q.id === m.id) && m.id !== meta.id && !(state.cloudDel || []).includes(m.id)) L.push(m); L.push(meta); state.cloudSlots = L; state.cloudDb.doc(state.cloudBase + '/slots').set({ list: L, del: state.cloudDel || [], savedAt: Date.now() }).catch(() => {}); }
     state.cloudDoc.set(data).then(() => { state.city.loadedAt = data.savedAt; }).catch(() => { state.dbDirty = true; }).finally(() => { state.cloudSaving = false; });
   }
 
