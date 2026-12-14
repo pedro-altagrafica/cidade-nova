@@ -6372,7 +6372,13 @@ const R3 = (function () {
     for (const a of agents) { if (a.state !== 'go' && a.state !== 'return') continue; const n = a.path.length; let bad = -1; for (let k = a.seg + 1; k + 1 < n; k++) if (owBad(a.path[k], a.path[k + 1])) { bad = k; break; } if (bad < 0) continue;
       const B = a.path[a.seg + 1]; if (B === undefined) continue; const q = carPath(B, a.path[n - 1], a.path[a.seg]); if (q && q.length > 1) { a.path = a.path.slice(0, a.seg + 1).concat(q); a.slot = undefined; a.stopT = undefined; } }
   }
-  function relink(a, prev, nxt) { nxt = fixOw(nxt) || nxt; if (a.stopHalf && prev !== undefined) { a.path = [prev].concat(nxt); a.seg = 0; a.t = 0.5; } else { a.path = nxt; a.seg = 0; a.t = 0; } }
+  // sem retorno no meio da rua: se o trajeto novo começa voltando pela quadra de onde veio, refaz dando a volta (só retorna em rua sem saída)
+  function noUturn(prev, nxt) {
+    if (!nxt || nxt.length < 2 || prev === undefined || nxt[1] !== prev || ribNbrsV(nxt[0]) <= 1) return nxt;
+    const q = carPath(nxt[0], nxt[nxt.length - 1], undefined, 0, prev); if (q && q.length > 1 && q.length <= nxt.length + 40) { uturnSaved++; return q; } return nxt;
+  }
+  let uturnSaved = 0;
+  function relink(a, prev, nxt) { a.lnk = 1; nxt = fixOw(nxt) || nxt; if (a.stopHalf && prev !== undefined) nxt = noUturn(prev, nxt); if (a.stopHalf && prev !== undefined) { a.path = [prev].concat(nxt); a.seg = 0; a.t = 0.5; } else { a.path = nxt; a.seg = 0; a.t = 0; } }
   function onArrive(a) {
     if (a.loop) { const prev = a.path[a.path.length - 2], nxt = a.loop(a); if (nxt && nxt.length > 1) { relink(a, prev, nxt); return true; } return false; }
     if (a.back && a.state === 'go') { a.state = 'wait'; a.wait = a.waitTime || 1.5; if (a.destB && alive(a.destB) && a.px !== undefined) { a.wait = Math.max(a.wait, 4.2); a.unT = 0.4; a.unN = 2; } return true; }
@@ -6625,12 +6631,12 @@ const R3 = (function () {
   // ----- trânsito: distância do carro da frente, preferência nos cruzamentos, curvas mais lentas -----
   // rota de carro (Dijkstra): prefere avenidas, foge de quadras paradas e de cruzamentos em excesso
   let loadMap = null, pDist = null, pPrev = null;
-  function carPath(from, to, avoid, avoidW) {
+  function carPath(from, to, avoid, avoidW, noFirst) {
     if (from === to) return [from];
     const OV = city.ovp, ovOn = !!(OV && OV.some && ovAnyCache());
     if (!pDist || pDist.length < 2 * N) { pDist = new Float64Array(2 * N); pPrev = new Int32Array(2 * N); }
     pDist.fill(Infinity); pDist[from] = 0; pPrev[from] = -1;
-    const hd = [0], hn = [from];
+    const hd = [0], hn = [from]; let firstPop = noFirst !== undefined && noFirst >= 0;
     if (ovOn && OV[from]) { pDist[from + N] = 0; pPrev[from + N] = -1; hd.push(0); hn.push(from + N); }
     while (hn.length) {
       // tira o menor da fila
@@ -6639,21 +6645,22 @@ const R3 = (function () {
       if (d > pDist[u]) continue;
       const tu = u >= N ? u - N : u;
       if (tu === to) { const p = []; for (let q = u; q >= 0; q = pPrev[q]) p.push(q >= N ? q - N : q); return p.reverse(); }
-      const ux = tu % W, uz = (tu / W) | 0, uOv = ovOn && OV[tu];
+      const ux = tu % W, uz = (tu / W) | 0, uOv = ovOn && OV[tu]; const ban = firstPop && tu === from ? noFirst : -1; if (tu === from) firstPop = false;
       for (const [ox, oz] of NB4) {
         if (uOv && (u >= N ? oz !== 0 : ox !== 0)) continue;   // no viaduto só segue reto
-        const xx = ux + ox, zz = uz + oz; if (xx < 0 || zz < 0 || xx >= W || zz >= H) continue; const tv = zz * W + xx; if (!vConn(tu, tv)) continue;
+        const xx = ux + ox, zz = uz + oz; if (xx < 0 || zz < 0 || xx >= W || zz >= H) continue; const tv = zz * W + xx; if (tv === ban || !vConn(tu, tv)) continue;
         if (city.oneway) { const code = ox === 1 ? 1 : ox === -1 ? 2 : oz === 1 ? 3 : 4, ou = city.oneway[tu], ov = city.oneway[tv]; if ((ou && ou !== code) || (ov && ov !== code)) continue; }
         const v = ovOn && OV[tv] && ox !== 0 ? tv + N : tv;
         const rt = city.road[tv]; let w = rt === 2 ? 0.7 : rt === 3 ? 0.55 : 1;
         if (loadMap) w += loadMap[tv] * 1.2; if (isJunction(tv)) w += isSignal(tv) ? 0.5 : 0.25; if (tv === avoid) w += avoidW || 8;
+        { const pu = pPrev[u]; if (pu >= 0) { const tp = pu >= N ? pu - N : pu; if (tu - tp !== tv - tu) w += TURN_PEN; } }   // motorista prefere seguir reto: menos zigue-zague
         const nd = d + w; if (nd >= pDist[v]) continue; pDist[v] = nd; pPrev[v] = u;
         let k = hn.length; hd.push(nd); hn.push(v); while (k > 0) { const pr = (k - 1) >> 1; if (hd[pr] <= nd) break; hd[k] = hd[pr]; hn[k] = hn[pr]; k = pr; } hd[k] = nd; hn[k] = v;
       }
     }
     return null;
   }
-  let ovAnyVer = -1, ovAnyV = false;
+  let ovAnyVer = -1, ovAnyV = false, TURN_PEN = 0.45;
   function ovAnyCache() { const v = city.roadsVersion || 0; if (v !== ovAnyVer) { ovAnyVer = v; ovAnyV = !!(city.ovp && city.ovp.some(q => q)); } return ovAnyV; }
   // altura extra da pista de cima do viaduto: H no cruzamento e rampa nas quadras antes e depois
   const OV_H = 0.44;
@@ -6748,7 +6755,7 @@ const R3 = (function () {
   const sameSig = (i, j) => isSignal(i) && signalCache[j] === signalCache[i];
   // 2 = verde, 1 = amarelo, 0 = vermelho, para quem chega ao cruzamento i vindo da quadra `from`.
   // Cada chegada tem o seu tempo sozinha: quem vira à esquerda não cruza com ninguém.
-  const sigCtl = new Map(), pedWant = new Map();
+  const sigCtl = new Map(), pedWant = new Map(), sigWaste = { tot: 0, idle: 0, ped: 0, minG: 0, amber: 0 };
   function sigCtlOf(i) {
     if (!signalCache) buildSignals();
     const key = signalCache[i] >= 0 ? signalCache[i] : i, cl = sigClu.get(key), arms = cl ? cl.arms : [], groups = cl ? cl.groups : [];
@@ -6762,8 +6769,10 @@ const R3 = (function () {
     if (!c.lastG) c.lastG = []; if (c.gapT === undefined) c.gapT = 0;
     const pw = sigT - (pedWant.get(key) || -99) < 1.5;
     // próximo verde: quem tem mais fila, pesando quanto tempo já esperou (ninguém fica esquecido)
-    const next = () => { if (pw && c.cars >= 1) { c.ph = 3; c.cars = 0; } else { let nx = -1; for (let q = 1; q <= n; q++) { const k = (c.cur + q) % n; if (dem0(k) > 0 || dem(k) > 0) { nx = k; break; } } if (nx >= 0) c.cur = nx; c.ph = 0; c.cars++; c.qOpen = dem(c.cur); } c.t0 = sigT; c.lastCar = sigT; };
+    const next = () => { let carsW = 0; for (let k = 0; k < n; k++) carsW += dem0(k); if (pw && (c.cars >= 2 || carsW === 0)) { c.ph = 3; c.cars = 0; } else { let nx = -1; for (let q = 1; q <= n; q++) { const k = (c.cur + q) % n; if (dem0(k) > 0 || dem(k) > 0) { nx = k; break; } } if (nx >= 0) c.cur = nx; c.ph = 0; c.cars++; c.qOpen = dem(c.cur); } c.t0 = sigT; c.lastCar = sigT; };
     if (c.cur >= n) c.cur = 0;
+    { const dtc = c.prevT === undefined ? 0 : Math.min(0.5, sigT - c.prevT); c.prevT = sigT; let oth = 0; for (let k = 0; k < n; k++) if (k !== c.cur || c.ph === 3) oth += dem0(k); const mn = c.ph === 3 ? 0 : dem0(c.cur);
+      if (oth > 0) { sigWaste.tot += dtc; if (mn === 0 && !(c.ph === 0 && sigT - (c.lastCar || 0) < 0.3)) { sigWaste.idle += dtc; if (c.ph === 3) sigWaste.ped += dtc; else if (c.ph === 0) sigWaste.minG += dtc; else sigWaste.amber += dtc; } } }
     if (c.ph === 0) {
       const mine = dem(c.cur); let others = 0; for (let k = 0; k < n; k++) if (k !== c.cur) others += dem0(k);
       if (mine > 0 || c.lastCar === undefined) c.lastCar = sigT;
@@ -6772,12 +6781,14 @@ const R3 = (function () {
       const longQ = dem(c.cur) >= 5;
       // verde mínimo cresce com a fila que estava esperando quando abriu (dá tempo de escoar), e o máximo é mais longo
       if (c.qOpen === undefined || el < 0.05) c.qOpen = Math.max(c.qOpen === undefined ? 0 : 0, mine);
-      const minG = Math.min(12, Math.max(4, 2.5 + c.qOpen * 0.9)), maxG = others > mine * 2 && !longQ ? 10 : longQ ? 22 : 16;
-      if (el > minG && (others > 0 || pw) && ((mine === 0 && sigT - c.lastCar > 0.8) || el > maxG)) { c.ph = 1; c.t0 = sigT; }
+      // verde mínimo só quando havia fila ao abrir; sem ninguém vindo, fecha logo para quem espera do outro lado
+      const minG = c.qOpen > 0 ? Math.min(10, Math.max(2.5, 1.5 + c.qOpen * 0.8)) : 0.6, maxG = others > mine * 2 && !longQ ? 10 : longQ ? 22 : 16;
+      if (el > minG && (others > 0 || pw) && ((mine === 0 && sigT - c.lastCar > 0.6) || el > maxG)) { c.ph = 1; c.t0 = sigT; c.boxBusy = mine > 0 || sigT - c.lastCar < 1.5; }
     }
-    else if (c.ph === 1) { if (el > 1.1) { c.ph = 2; c.t0 = sigT; } }
-    else if (c.ph === 2) { if (el > 0.6) next(); }
-    else if (el > 5.6) next();
+    // amarelo e vermelho geral mais curtos quando ninguém estava atravessando
+    else if (c.ph === 1) { if (el > (c.boxBusy ? 1.0 : 0.5)) { c.ph = 2; c.t0 = sigT; } }
+    else if (c.ph === 2) { if (el > (c.boxBusy ? 0.5 : 0.2)) next(); }
+    else if (el > 3.2) next();
     return c;
   }
   // 2 = verde, 1 = amarelo, 0 = vermelho, para quem chega ao cruzamento i vindo da quadra `from`. Um sentido de chegada por vez;
@@ -7392,7 +7403,7 @@ const R3 = (function () {
       const fk = a.state === 'arrive' ? a.fade : a.fadeIn === undefined ? 1 : a.fadeIn, side = a.lat + (1 - fk) * (0.46 - a.lat), sc = (0.45 + 0.55 * fk) * VS;
       if (a.state === 'wait') { a.wait -= dt; if (a.wait <= 0) { if (a.back !== undefined && a.back !== null) {
         // volta: prefere dar a volta na quadra a retornar no meio da rua; se precisar retornar (ou sair do meio-fio), espera a vez
-        const Y = a.path[a.path.length - 1], X = a.path[a.path.length - 2], p = a.retP || carPath(Y, a.back, X, ribNbrsV(Y) > 1 ? 90 : 0);
+        const Y = a.path[a.path.length - 1], X = a.path[a.path.length - 2], p = a.retP || (ribNbrsV(Y) > 1 && carPath(Y, a.back, undefined, 0, X)) || carPath(Y, a.back, X, ribNbrsV(Y) > 1 ? 90 : 0);
         if (p && p.length > 1) { const ok = p[1] === X ? uturnClear(X, Y, a) : a.pull !== 1 || mergeClear(X, Y, a); if (!ok && (a.holdT = (a.holdT || 0) + 0.2) < 9) { a.retP = p; a.wait = 0.2; } else { freePull(a); relink(a, X, p); a.state = 'return'; a.back = null; a.stopHalf = false; a.retP = null; a.holdT = 0; } }
         else { freePull(a); agents.splice(k, 1); continue; } } else { a.state = 'go'; } } }
       if (a.state === 'parked') { if (!a.target || !a.target.burning) { const home = a.path[0]; const p = bfsPath(a.path[a.path.length - 1], home); if (p && p.length > 1) { relink(a, a.path[a.path.length - 2], p); a.state = 'return'; a.target = null; a.stopHalf = false; } else { agents.splice(k, 1); continue; } } }
@@ -8872,7 +8883,7 @@ const R3 = (function () {
     pedStep: (dt, n) => { const t0 = performance.now() / 1000; for (let k = 0; k < n; k++) { updatePeds(dt, t0 + k * dt); updateDoors(dt); } return peds.length; },
     doorStats: () => { let withDoor = 0; for (const [, m] of bmeta) if (m && m.door) withDoor++; return { open: doorOpen.size, withDoor, peds: peds.length, moving: peds.filter(c => c.state === 'move').length, doors: [...doorOpen.values()].slice(0, 6).map(o => { const m = bmeta.get(o.b.id); return [+m.door.x.toFixed(2), +m.door.z.toFixed(2), o.b.kind, +o.a.toFixed(2)]; }) }; },
     pullSpots: () => agents.filter(a => a.pull === 1 && a.state === 'wait' && a.px !== undefined).map(a => [a.px, a.pz, a.rotY, a.type]),
-    uturnSpots: () => agents.filter(a => a.px !== undefined && a.seg + 2 < a.path.length && a.path[a.seg + 2] === a.path[a.seg] && a.t > 0.5).map(a => [a.px, a.pz, a.rotY, a.type]),
+    uturnSaved: () => uturnSaved, setTurnPen: v => { TURN_PEN = v; }, turnsPer: () => { let tn = 0, sg = 0; for (const a of agents) { if (!a.path || a.path.length < 4 || (a.state !== 'go' && a.state !== 'return')) continue; for (let k = 1; k + 1 < a.path.length; k++) { sg++; if (a.path[k] - a.path[k - 1] !== a.path[k + 1] - a.path[k]) tn++; } } return +(tn / Math.max(1, sg)).toFixed(3); }, sigWaste: reset => { const o = Object.assign({}, sigWaste); if (reset) for (const k in sigWaste) sigWaste[k] = 0; return o; }, waitInLane: () => { const o = {}; for (const a of agents) { if (a.state !== 'wait' && a.state !== 'curb') continue; const k = a.type + ':' + a.state + ':' + (a.pull === 1 ? 'pull' : 'LANE') + (a.dock ? ':dock' : '') + (a.job ? ':job' : '') + (a.loop ? ':loop' : ''); o[k] = (o[k] || 0) + 1; } let behind = 0; for (const a of agents) if ((a.state === 'go' || a.state === 'return') && (a.v || 0) < 0.05 && a.gapBy && (a.gapBy.state === 'wait' || a.gapBy.state === 'curb')) behind++; o.behind = behind; return o; }, uturnInfo: () => agents.filter(a => a.px !== undefined && a.seg + 2 < a.path.length && a.path[a.seg + 2] === a.path[a.seg]).map(a => [a.type, a.state, a.seg, a.path.length, ribNbrsV(a.path[a.seg + 1]), a.lineId ? 'L' : '', a.loop ? 'loop' : '', a.cit ? 'cit' : '', a.lnk ? 'lnk' : '', a.job ? 'job' : ''].join(':')), uturnSpots: () => agents.filter(a => a.px !== undefined && a.seg + 2 < a.path.length && a.path[a.seg + 2] === a.path[a.seg] && a.t > 0.5).map(a => [a.px, a.pz, a.rotY, a.type]),
     poseProbe: (path, side, dt, steps, car) => { const c = { path, seg: 0, t: 0, speed: 1, v: 1, state: 'go' }, out = []; for (let k = 0; k < steps; k++) { const p = agentPose(c, side, dt, car !== false); if (!p || p === 'end') break; out.push([+p.x.toFixed(3), +p.z.toFixed(3), +p.rot.toFixed(3), c.seg, +c.t.toFixed(3), +p.y.toFixed(3)]); } return out; },
     ribDev: () => { if (!ribCache) buildRibbons(); const out = []; for (const [i, pc] of ribCache) { let dev = 0; const ids = new Set([city.curveOf[i], city.curveOf[pc.prev], city.curveOf[pc.next]].filter(Boolean)); for (const [x, z] of pc.pts) { let m = 9; for (const id of ids) { const S = curveSamples(id); if (S) for (const [sx, sz] of S) m = Math.min(m, Math.hypot(sx - x, sz - z)); } dev = Math.max(dev, m); } if (dev > 0.06) out.push([i % W, (i / W) | 0, +dev.toFixed(2), city.curveOf[i], pc.pts[0].map(v => +v.toFixed(2)), pc.tan[0].map(v => +v.toFixed(2))]); } return out; },
     ribAt: (x, z) => { if (!ribCache) buildRibbons(); const pc = ribCache.get(z * W + x); return pc ? { prev: [pc.prev % W, (pc.prev / W) | 0], next: [pc.next % W, (pc.next / W) | 0], p0: pc.pts[0].map(v => +v.toFixed(2)), p1: pc.pts[RIB_M].map(v => +v.toFixed(2)), t0: pc.tan[0].map(v => +v.toFixed(2)), t1: pc.tan[RIB_M].map(v => +v.toFixed(2)), e0: +pc.e0.toFixed(3), e1: +pc.e1.toFixed(3), deck: pc.deck, id: city.curveOf[z * W + x] } : { none: true, road: city.road[z * W + x], deg: ribDeg(z * W + x), id: city.curveOf[z * W + x], deck: isDeck(z * W + x) }; },
@@ -9035,7 +9046,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v": 97, "date": "2026-12-10", "notes": ["Correção: trilhos do VLT (e viadutos) da cidade anterior apareciam em cidade nova.", "🏙️ Minhas cidades (Menu): várias cidades salvas. Nova cidade guarda a atual; dá para abrir, trocar e apagar.", "🛣️ Rodovia (em Ruas): estenda a rodovia a partir dela, até fora do seu terreno.", "Painéis no celular viram uma gaveta baixa e translúcida: toque no título para expandir; a câmera centraliza a cidade acima dela. Avisos grandes (como novo título da cidade) também aparecem embaixo.", "Começo de jogo mais leve: a manutenção cresce com o porte da cidade, e o ⚠️ avisa quando o mês fecha no vermelho.", "🌉 Viaduto (em Ruas): num cruzamento de 4 ruas, uma passa por cima da outra.", "Desastres novos: terremoto, tornado e meteoro, com prédios danificados que se recuperam. Novo 🛡️ Abrigo.", "Estações do ano: neve no inverno (dá para desligar no Menu), outono alaranjado, primavera florida.", "Ensino em níveis: 🏫 fundamental, 🎒 médio, 🎓 universidade e 📚 biblioteca.", "Seguir um morador (Menu → 👤): idade, humor, pensamento e o diário do dia. Toque numa ambulância, viatura ou caminhão de lixo para ver o que faz.", "🏗️ Obras: melhorias dos serviços (frota, rondas, helicópteros) e grandes obras da cidade.", "Serviços podem ser construídos no lugar de casas e lojas. O ⚠️ mostra onde zonear, cobertura de bombeiros/polícia, poluição, abandonos, cruzamentos congestionados e a meta atual.", "Resumo do ano, notícias repetidas agrupadas, cemitérios com 1.000 vagas e demolição de trilhos."]};
+  const APP_VERSION = {"v": 98, "date": "2026-12-10", "notes": ["Trânsito mais realista: sem retorno no meio da rua (só em rua sem saída), semáforo não segura carro quando o outro lado está vazio, e motoristas preferem seguir reto em vez de zigue-zague.", "Correção: trilhos do VLT (e viadutos) da cidade anterior apareciam em cidade nova.", "🏙️ Minhas cidades (Menu): várias cidades salvas. Nova cidade guarda a atual; dá para abrir, trocar e apagar.", "🛣️ Rodovia (em Ruas): estenda a rodovia a partir dela, até fora do seu terreno.", "Painéis no celular viram uma gaveta baixa e translúcida: toque no título para expandir; a câmera centraliza a cidade acima dela. Avisos grandes (como novo título da cidade) também aparecem embaixo.", "Começo de jogo mais leve: a manutenção cresce com o porte da cidade, e o ⚠️ avisa quando o mês fecha no vermelho.", "🌉 Viaduto (em Ruas): num cruzamento de 4 ruas, uma passa por cima da outra.", "Desastres novos: terremoto, tornado e meteoro, com prédios danificados que se recuperam. Novo 🛡️ Abrigo.", "Estações do ano: neve no inverno (dá para desligar no Menu), outono alaranjado, primavera florida.", "Ensino em níveis: 🏫 fundamental, 🎒 médio, 🎓 universidade e 📚 biblioteca.", "Seguir um morador (Menu → 👤): idade, humor, pensamento e o diário do dia. Toque numa ambulância, viatura ou caminhão de lixo para ver o que faz.", "🏗️ Obras: melhorias dos serviços (frota, rondas, helicópteros) e grandes obras da cidade.", "Serviços podem ser construídos no lugar de casas e lojas. O ⚠️ mostra onde zonear, cobertura de bombeiros/polícia, poluição, abandonos, cruzamentos congestionados e a meta atual.", "Resumo do ano, notícias repetidas agrupadas, cemitérios com 1.000 vagas e demolição de trilhos."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
