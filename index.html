@@ -7226,6 +7226,7 @@ const R3 = (function () {
     const multi = multiLane(A) && multiLane(B); if (!multi) a.onM = false;
     a.turnNext = C >= 0 && (C - B) !== (B - A);
     if (a.lane === undefined) a.lane = Math.random() < 0.5 ? 0 : 1;
+    if (a.type === 'tram') a.lane = 0;   // VLT anda sempre na faixa dos trilhos
     // distância até o veículo da frente em cada faixa, e de quem vem atrás (para trocar de faixa com segurança)
     const gapL = [9, 9], rear = [9, 9], gapBy = [null, null]; let pass = 9, passBy = null;
     if (!urgent && !ghost) {
@@ -7254,7 +7255,7 @@ const R3 = (function () {
       a.laneCool = (a.laneCool || 0) - dt;
       const other = 1 - a.lane, free = gapL[other] > 0.5 && rear[other] > 0.5;
       const idleAhead = gapBy[a.lane] && idleCar(gapBy[a.lane]) && gapL[a.lane] < 0.9;   // veículo parado na faixa (entrega): desvia para a outra
-      if (a.laneCool <= 0 && free && a.t > 0.08 && a.t < (idleAhead ? 0.97 : 0.85) && ((want === other && gapL[other] > 0.5) || (want !== a.lane && gapL[a.lane] < 0.6 && gapL[other] > gapL[a.lane] + 0.45) || (idleAhead && gapL[other] > gapL[a.lane] + 0.3))) { a.lane = other; a.laneCool = 1.6; }
+      if (a.type !== 'tram' && a.laneCool <= 0 && free && a.t > 0.08 && a.t < (idleAhead ? 0.97 : 0.85) && ((want === other && gapL[other] > 0.5) || (want !== a.lane && gapL[a.lane] < 0.6 && gapL[other] > gapL[a.lane] + 0.45) || (idleAhead && gapL[other] > gapL[a.lane] + 0.3))) { a.lane = other; a.laneCool = 1.6; }
     }
     const gap = multi ? gapL[a.lane] : Math.min(gapL[0], gapL[1]); a.gapBy = multi ? gapBy[a.lane] : gapL[0] <= gapL[1] ? gapBy[0] : gapBy[1];
     // rua de uma faixa: veículo parado no meio-fio à frente é contornado pelo meio da rua, devagar
@@ -7304,7 +7305,7 @@ const R3 = (function () {
       }
       if (hit) { goal = Math.min(goal, a.t >= HOLD ? 0 : Math.max(0.12, (HOLD - a.t) * 3.5)); if (a.t >= HOLD - 0.04) { boxed = true; a.why += 'box'; } }
     }
-    if (a.emT > 0) { a.emT -= dt; goal = Math.min(goal, 0.3); if (multi) a.lane = 1; }
+    if (a.emT > 0) { a.emT -= dt; goal = Math.min(goal, 0.3); if (multi && a.type !== 'tram') a.lane = 1; }
     // parado há muito tempo: procura outro caminho a partir do próximo cruzamento
     if (a.rr > 0) a.rr -= dt;
     if (a.blockAll > 8 && !(a.rr > 0) && C >= 0 && a.t < HOLD + 0.1 && isJunction(B) && !a.loop) {
@@ -7398,7 +7399,7 @@ const R3 = (function () {
       if (dt > 0 && a.state !== 'wait' && a.state !== 'parked' && a.state !== 'curb' && a.state !== 'arrive' && a.seg < a.path.length - 1) carGoal(a, dt);
       // posição lateral: faixa da avenida (ou a única faixa da rua), encostado no meio-fio quando parado, pelo meio ao contornar
       const idleNow = a.state === 'wait' || a.state === 'parked', tile = a.seg < a.path.length - 1 ? a.path[a.t < 0.5 ? a.seg : a.seg + 1] : a.path[a.seg];
-      const onMulti = multiLane(tile); if (idleNow && onMulti) a.lane = 1;
+      const onMulti = multiLane(tile); if (idleNow && onMulti && a.type !== 'tram') a.lane = 1;
       const nearSlot = false && a.stopT !== undefined;
       const latT = (a.state === 'curb' && !(a.pk < 0.3)) ? PARK_LAT : a.pull === 1 && !onMulti && (idleNow || (a.seg === a.path.length - 2 && a.t > 0.12)) ? PARK_LAT - 0.05 : (onMulti ? LANES[a.lane || 0] : LANE1) + (onMulti ? (idleNow ? 0.02 : 0) : a.onFire ? -0.12 : a.emT > 0 ? 0.05 : a.passT === 2 ? -0.205 : a.passT ? -0.09 : 0);
       a.lat = a.lat === undefined ? latT : a.lat + clamp(latT - a.lat, -dt * 0.3, dt * 0.3);
@@ -7658,6 +7659,7 @@ const R3 = (function () {
   const reqPins = new Map(); let reqT = 0;
   let hoodMark = null, routeMark = null;
   function lineStopsR(ln, inclCons) { const out = [], kd = ln.mode === 'metro' ? 'metro' : 'bus'; for (const q of ln.stops) { if (!city.inb(q.x, q.z)) continue; const b = city.bmap.get(city.bld[city.idx(q.x, q.z)]); if (!b || b.kind !== kd || (b.cons > 0 && !inclCons)) continue; const r = roadIdxOf(b); if (r >= 0 && out[out.length - 1] !== r) out.push(r); } return out; }
+  function bfsRoad(a, b) { if (a === b) return [a]; const prev = new Int32Array(N).fill(-1), q = [a]; prev[a] = a; for (let h = 0; h < q.length; h++) { const i = q[h]; if (i === b) break; const x = i % W; for (const j of [i - 1, i + 1, i - W, i + W]) { if (j < 0 || j >= N || (j === i - 1 && x === 0) || (j === i + 1 && x === W - 1) || prev[j] >= 0 || !city.road[j]) continue; prev[j] = i; q.push(j); } } if (prev[b] < 0) return null; const p = [b]; while (p[p.length - 1] !== a) p.push(prev[p[p.length - 1]]); return p.reverse(); }
   // trechos de uma linha encadeados: cada trecho não começa voltando pela rua de onde o ônibus chegou (sem retorno no meio da rua)
   const UTURN_COST = 14;
   function lineLegs(rs, memo) {
@@ -7919,11 +7921,15 @@ const R3 = (function () {
     const seen = new Set(), segs = [];
     for (const ln of tl) { const rs = lineStopsR(ln), LL = lineLegs(rs); if (!LL) continue; for (let k = 0; k < rs.length; k++) { const p = LL.legs[k]; if (!p) continue; for (let q = 0; q + 1 < p.length; q++) { const a = Math.min(p[q], p[q + 1]), b = Math.max(p[q], p[q + 1]), key = a * N + b; if (!seen.has(key)) { seen.add(key); segs.push([a, b]); } } } }
     if (!segs.length) return;
-    const gb = new GeoBuilder(), STEEL = [0.55, 0.55, 0.6], TIE = [0.3, 0.28, 0.26];
-    for (const [a, b] of segs) { const ax = a % W, az = (a / W) | 0, bx = b % W, bz = (b / W) | 0, hz = az === bz, y = Math.max(tileY(a), tileY(b)) + 0.036;
+    // rua de VLT: uma via em cada faixa (o bonde anda sobre ela), leito de concreto, trilhos embutidos e postes da rede aérea
+    const gb = new GeoBuilder(), STEEL = [0.62, 0.62, 0.66], BED = [0.47, 0.47, 0.45], GROOVE = [0.2, 0.2, 0.22], POLE = [0.32, 0.33, 0.36], WIRE = [0.15, 0.15, 0.16];
+    let pc = 0;
+    for (const [a, b] of segs) { const ax = a % W, az = (a / W) | 0, bx = b % W, bz = (b / W) | 0, hz = az === bz, y = Math.max(tileY(a), tileY(b)) + 0.03, multi = city.road[a] >= 2 && city.road[b] >= 2, lo = multi ? 0.13 : 0.165;
       const x0 = Math.min(ax, bx) + 0.5 - HW, z0 = Math.min(az, bz) + 0.5 - HH;
-      for (const off of [-0.045, 0.045]) { if (hz) solidBox(gb, x0, y, z0 + off - 0.007, x0 + 1, y + 0.008, z0 + off + 0.007, STEEL); else solidBox(gb, x0 + off - 0.007, y, z0, x0 + off + 0.007, y + 0.008, z0 + 1, STEEL); }
-      for (let t = 0.1; t < 1; t += 0.2) { if (hz) solidBox(gb, x0 + t - 0.012, y - 0.002, z0 - 0.07, x0 + t + 0.012, y + 0.003, z0 + 0.07, TIE); else solidBox(gb, x0 - 0.07, y - 0.002, z0 + t - 0.012, x0 + 0.07, y + 0.003, z0 + t + 0.012, TIE); } }
+      const box = (u0, u1, v0, v1, y0, y1, col) => hz ? solidBox(gb, x0 + u0, y0, z0 + v0, x0 + u1, y1, z0 + v1, col) : solidBox(gb, x0 + v0, y0, z0 + u0, x0 + v1, y1, z0 + u1, col);
+      for (const sd of [-1, 1]) { const c0 = sd * lo; box(0, 1, c0 - 0.075, c0 + 0.075, y, y + 0.004, BED); for (const g of [-0.042, 0.042]) { box(0, 1, c0 + g - 0.011, c0 + g + 0.011, y + 0.004, y + 0.007, GROOVE); box(0, 1, c0 + g - 0.006, c0 + g + 0.006, y + 0.006, y + 0.009, STEEL); } }
+      for (const sd of [-1, 1]) box(0, 1, sd * lo - 0.003, sd * lo + 0.003, y + 0.43, y + 0.436, WIRE);
+      if ((pc++ & 1) === 0 && !isJunction(a)) { const pv = multi ? 0 : 0.47; box(0.47, 0.53, pv - 0.025, pv + 0.025, y, y + 0.48, POLE); box(0.485, 0.515, Math.min(pv, -lo) - 0.01, Math.max(pv, lo) + 0.01, y + 0.44, y + 0.47, POLE); } }
     railMesh = new THREE.Mesh(gb.build(), new THREE.MeshLambertMaterial({ vertexColors: true })); railMesh.receiveShadow = true; scene.add(railMesh);
   }
   // números das linhas: embarques recentes e espera no ponto
@@ -7957,15 +7963,25 @@ const R3 = (function () {
     let li = 0;
     for (const ln of city.lines || []) { if (ln.mode === 'train') { const B = ln.stops.map(q => city.bmap.get(city.bld[city.idx(q.x, q.z)])).filter(b => b && b.kind === 'trainst'); for (let k = 0; k < B.length; k++) { if (B.length === 2 && k === 1) break; const p = city.stationRailPath(B[k], B[(k + 1) % B.length]); if (p) add(p, new THREE.Color(ln.color), 0); } li++; continue; } if (ln.mode === 'metro') { li++; continue; } const rs = lineStopsR(ln), LL = lineLegs(rs); if (LL) for (const p of LL.legs) if (p) add(p, new THREE.Color(ln.color), (li % 3 - 1) * 0.12); li++; }
     const msegs = [], cen = q => { const b = city.bmap.get(city.bld[city.idx(q.x, q.z)]); return b && b.kind === 'metro' ? [b.x + (b.size || 1) / 2 - HW, b.z + (b.size || 1) / 2 - HH] : null; };
-    const madd = (st, col, loop) => { const ps = st.map(cen).filter(Boolean); for (let k = 0; k + 1 < ps.length + (loop && ps.length > 2 ? 1 : 0); k++) msegs.push([ps[k], ps[(k + 1) % ps.length], col]); };
+    const tc = t => [t % W + 0.5 - HW, ((t / W) | 0) + 0.5 - HH, tileY(t)], mst = [];
+    // metrô: o túnel segue por baixo das ruas (tracejado) entre as estações; sem rua ligando, liga reto
+    const madd = (st, col, loop) => { const ps = st.map(cen).filter(Boolean), rs = st.map(q => lineStopsR({ stops: [q], mode: 'metro' }, true)[0]);
+      for (const p of ps) mst.push([p, col]);
+      for (let k = 0; k + 1 < ps.length + (loop && ps.length > 2 ? 1 : 0); k++) { const k2 = (k + 1) % ps.length, ra = rs[k], rb = rs[k2], p = ra !== undefined && rb !== undefined ? (bfsRoad(ra, rb) || carPath(ra, rb)) : null;
+        if (!p) { msegs.push([ps[k], ps[k2], col, 1]); continue; }
+        const pts = [ps[k], ...p.map(tc), ps[k2]];
+        for (let q = 0; q + 1 < pts.length; q++) { const a = pts[q], b = pts[q + 1], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz), n = Math.max(1, Math.round(L / 0.5)); for (let s2 = 0; s2 < n; s2 += 2) { const t0 = s2 / n, t1 = Math.min(1, (s2 + 1) / n); msegs.push([[a[0] + dx * t0, a[1] + dz * t0, a[2]], [a[0] + dx * t1, a[1] + dz * t1, b[2]], col, 0]); } } } };
     for (const ln of city.lines || []) if (ln.mode === 'metro') madd(ln.stops, new THREE.Color(ln.color), true);
     if (draft && draft.length) { if (draftMode === 'train') { const B = draft.map(q => city.bmap.get(city.bld[city.idx(q.x, q.z)])).filter(Boolean); for (let k = 0; k + 1 < B.length; k++) { const p = city.stationRailPath(B[k], B[k + 1]); if (p) add(p, new THREE.Color(0xffffff), 0); } } else if (draftMode === 'metro') madd(draft, new THREE.Color(0xffffff), false); else { const rs = lineStopsR({ stops: draft }); let pv; for (let k = 0; k + 1 < rs.length; k++) { const p = (pv !== undefined && carPath(rs[k], rs[k + 1], undefined, 0, pv)) || carPath(rs[k], rs[k + 1]); if (p) { add(p, new THREE.Color(0xffffff), 0); pv = p.length > 1 ? p[p.length - 2] : pv; } } } }
     if (msegs.length) {
       const g2 = new THREE.BoxGeometry(1, 0.05, 0.2), m2 = new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: 0.85 });
       const mm = new THREE.InstancedMesh(g2, m2, msegs.length); mm.renderOrder = 998;
-      msegs.forEach(([a, b, col], k) => { const dx = b[0] - a[0], dz = b[1] - a[1]; dummy.position.set((a[0] + b[0]) / 2, 0.3, (a[1] + b[1]) / 2); dummy.rotation.set(0, -Math.atan2(dz, dx), 0); dummy.scale.set(Math.hypot(dx, dz), 1, 1); dummy.updateMatrix(); mm.setMatrixAt(k, dummy.matrix); mm.setColorAt(k, col); });
+      msegs.forEach(([a, b, col], k) => { const dx = b[0] - a[0], dz = b[1] - a[1]; dummy.position.set((a[0] + b[0]) / 2, Math.max(a[2] || 0, b[2] || 0) + 0.16, (a[1] + b[1]) / 2); dummy.rotation.set(0, -Math.atan2(dz, dx), 0); dummy.scale.set(Math.hypot(dx, dz), 1, 1); dummy.updateMatrix(); mm.setMatrixAt(k, dummy.matrix); mm.setColorAt(k, col); });
       if (!linesMark) { linesMark = new THREE.Group(); scene.add(linesMark); } else if (!linesMark.isGroup) { const g0 = new THREE.Group(); scene.remove(linesMark); g0.add(linesMark); linesMark = g0; scene.add(g0); }
       linesMark.add(mm);
+      if (mst.length) { const g3 = new THREE.CylinderGeometry(0.34, 0.34, 0.06, 18), g4 = new THREE.CylinderGeometry(0.2, 0.2, 0.07, 18), mo = new THREE.InstancedMesh(g3, new THREE.MeshBasicMaterial({ depthTest: false }), mst.length), mi = new THREE.InstancedMesh(g4, new THREE.MeshBasicMaterial({ depthTest: false, color: 0xffffff }), mst.length); mo.renderOrder = 999; mi.renderOrder = 1000;
+        mst.forEach(([p, col], k) => { const y = tileY(Math.floor(p[1] + HH) * W + Math.floor(p[0] + HW)) + 0.6; dummy.position.set(p[0], y, p[1]); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); mo.setMatrixAt(k, dummy.matrix); mo.setColorAt(k, col); mi.setMatrixAt(k, dummy.matrix); });
+        linesMark.add(mo); linesMark.add(mi); }
     }
     if (!segs.length) return msegs.length;
     const geo = new THREE.BoxGeometry(1, 0.03, 0.11), mat = new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: 0.9 });
@@ -9080,7 +9096,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v": 99, "date": "2026-12-10", "notes": ["Linhas de ônibus com rota inteligente: ao fechar a linha o jogo reordena os pontos no menor trajeto e sem retorno no meio da rua (botão ✨ em Linhas refaz a rota de linhas antigas).", "Ponto de ônibus novo: o jogo sugere incluir na linha mais próxima, no lugar certo do trajeto, ou montar uma linha nova com os pontos soltos.", "Trânsito mais realista: sem retorno no meio da rua (só em rua sem saída), semáforo não segura carro quando o outro lado está vazio, e motoristas preferem seguir reto em vez de zigue-zague.", "Correção: trilhos do VLT (e viadutos) da cidade anterior apareciam em cidade nova.", "🏙️ Minhas cidades (Menu): várias cidades salvas. Nova cidade guarda a atual; dá para abrir, trocar e apagar.", "🛣️ Rodovia (em Ruas): estenda a rodovia a partir dela, até fora do seu terreno.", "Painéis no celular viram uma gaveta baixa e translúcida: toque no título para expandir; a câmera centraliza a cidade acima dela. Avisos grandes (como novo título da cidade) também aparecem embaixo.", "Começo de jogo mais leve: a manutenção cresce com o porte da cidade, e o ⚠️ avisa quando o mês fecha no vermelho.", "🌉 Viaduto (em Ruas): num cruzamento de 4 ruas, uma passa por cima da outra.", "Desastres novos: terremoto, tornado e meteoro, com prédios danificados que se recuperam. Novo 🛡️ Abrigo.", "Estações do ano: neve no inverno (dá para desligar no Menu), outono alaranjado, primavera florida.", "Ensino em níveis: 🏫 fundamental, 🎒 médio, 🎓 universidade e 📚 biblioteca.", "Seguir um morador (Menu → 👤): idade, humor, pensamento e o diário do dia. Toque numa ambulância, viatura ou caminhão de lixo para ver o que faz.", "🏗️ Obras: melhorias dos serviços (frota, rondas, helicópteros) e grandes obras da cidade.", "Serviços podem ser construídos no lugar de casas e lojas. O ⚠️ mostra onde zonear, cobertura de bombeiros/polícia, poluição, abandonos, cruzamentos congestionados e a meta atual.", "Resumo do ano, notícias repetidas agrupadas, cemitérios com 1.000 vagas e demolição de trilhos."]};
+  const APP_VERSION = {"v": 100, "date": "2026-12-10", "notes": ["VLT com rua própria: via dupla de trilhos embutidos em cada faixa, leito de concreto, postes e rede aérea; o bonde anda sempre sobre os trilhos.", "Metrô visível: em Linhas, o trajeto aparece tracejado seguindo o túnel sob as ruas, com marcador em cada estação.", "Linhas de ônibus com rota inteligente: ao fechar a linha o jogo reordena os pontos no menor trajeto e sem retorno no meio da rua (botão ✨ em Linhas refaz a rota de linhas antigas).", "Ponto de ônibus novo: o jogo sugere incluir na linha mais próxima, no lugar certo do trajeto, ou montar uma linha nova com os pontos soltos.", "Trânsito mais realista: sem retorno no meio da rua (só em rua sem saída), semáforo não segura carro quando o outro lado está vazio, e motoristas preferem seguir reto em vez de zigue-zague.", "Correção: trilhos do VLT (e viadutos) da cidade anterior apareciam em cidade nova.", "🏙️ Minhas cidades (Menu): várias cidades salvas. Nova cidade guarda a atual; dá para abrir, trocar e apagar.", "🛣️ Rodovia (em Ruas): estenda a rodovia a partir dela, até fora do seu terreno.", "Painéis no celular viram uma gaveta baixa e translúcida: toque no título para expandir; a câmera centraliza a cidade acima dela. Avisos grandes (como novo título da cidade) também aparecem embaixo.", "Começo de jogo mais leve: a manutenção cresce com o porte da cidade, e o ⚠️ avisa quando o mês fecha no vermelho.", "🌉 Viaduto (em Ruas): num cruzamento de 4 ruas, uma passa por cima da outra.", "Desastres novos: terremoto, tornado e meteoro, com prédios danificados que se recuperam. Novo 🛡️ Abrigo.", "Estações do ano: neve no inverno (dá para desligar no Menu), outono alaranjado, primavera florida.", "Ensino em níveis: 🏫 fundamental, 🎒 médio, 🎓 universidade e 📚 biblioteca.", "Seguir um morador (Menu → 👤): idade, humor, pensamento e o diário do dia. Toque numa ambulância, viatura ou caminhão de lixo para ver o que faz.", "🏗️ Obras: melhorias dos serviços (frota, rondas, helicópteros) e grandes obras da cidade.", "Serviços podem ser construídos no lugar de casas e lojas. O ⚠️ mostra onde zonear, cobertura de bombeiros/polícia, poluição, abandonos, cruzamentos congestionados e a meta atual.", "Resumo do ano, notícias repetidas agrupadas, cemitérios com 1.000 vagas e demolição de trilhos."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
