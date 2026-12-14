@@ -766,6 +766,7 @@ const Sim = (function () {
       this.rail = new Uint8Array(N);     // trilho de trem (pode cruzar rua: passagem de nível)
       this.oneway = new Uint8Array(N);   // mão única: 0 = mão dupla; 1 = +x, 2 = −x, 3 = +z, 4 = −z
       this.rbt = new Uint8Array(N);      // rotatória no cruzamento
+      this.bike = new Uint8Array(N);   // 1 = ciclovia (faixa pintada dos dois lados), 2 = calçadão (só pedestre e bicicleta)
       this.ovp = new Uint8Array(N); this.hwOwn = new Uint8Array(N);      // viaduto no cruzamento: 1 = rua norte-sul passa por cima, 2 = leste-oeste por cima
       this.sigm = new Uint8Array(N);     // semáforo escolhido pelo jogador: 0 automático, 1 sempre com, 2 sempre sem     // densidade escolhida: 0 = mista (zonas antigas), 1 = baixa (casas e lojinhas), 2 = alta (prédios)
       this.road = new Uint8Array(N);
@@ -1173,7 +1174,7 @@ const Sim = (function () {
         if (this.road[i] === 3 && !(this.hwOwn && this.hwOwn[i])) return { ok: false, reason: 'A rodovia original é do estado: não pode ser demolida (só as extensões que você fez).' };
         if (this.money < DEFS.bulldoze.cost) return { ok: false, reason: 'Dinheiro insuficiente.' };
         this.money -= DEFS.bulldoze.cost;
-        this.road[i] = 0; this.curveOf[i] = 0; this.oneway[i] = 0; this.rbt[i] = 0; this.ovp[i] = 0; this.markRoad(x, z); this.dirty.buildings = true;
+        this.road[i] = 0; this.curveOf[i] = 0; this.oneway[i] = 0; this.rbt[i] = 0; this.ovp[i] = 0; if (this.bike) this.bike[i] = 0; this.markRoad(x, z); this.dirty.buildings = true;
         return { ok: true, what: 'road' };
       }
       if (this.zone[i]) { this.zone[i] = 0; this.dirty.zones = true; return { ok: true, what: 'zone' }; }
@@ -1437,9 +1438,12 @@ const Sim = (function () {
 
     recomputeLandValue() {
       const lv = this.landValue;
+      // calçadão e ciclovia valorizam o entorno (lojas vendem mais, casas mais felizes)
+      let near = null; if (this.bike) for (let t = 0; t < N; t++) { const m = this.bike[t]; if (!m) continue; if (!near) near = new Float32Array(N); const tx = t % W, tz = (t / W) | 0, val = m === 2 ? 0.14 : 0.05;
+        for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) { const x = tx + dx, z = tz + dz; if (x < 0 || z < 0 || x >= W || z >= H) continue; const d = Math.abs(dx) + Math.abs(dz); if (d > 3) continue; const j = z * W + x; near[j] = Math.min(m === 2 ? 0.2 : 0.08, Math.max(near[j], val * (1 - d / 4))); } }
       for (let i = 0; i < N; i++) {
         if (this.terrain[i] === T.WATER) { lv[i] = 0; continue; }
-        let v = 0.25;
+        let v = 0.25 + (near ? near[i] : 0);
         const wd = this.waterDist[i];
         if (wd <= 3) v += 0.3 * (1 - wd / 4);
         v += this.cov.park[i] * 0.3 + this.cov.school[i] * 0.12 + this.cov.highschool[i] * 0.08 + this.cov.library[i] * 0.05 + this.cov.hospital[i] * 0.1 + this.cov.police[i] * 0.08 + this.cov.metro[i] * 0.1 + this.cov.university[i] * 0.08 + this.cov.stadium[i] * 0.05;
@@ -1498,6 +1502,7 @@ const Sim = (function () {
     computeTraffic() {
       if (this.roadNearDirty) this.recomputeRoadNear();
       const load = this.trafficLoad || (this.trafficLoad = new Float32Array(N)); load.fill(0);
+      const bkc = this.bikeCounts(), bikeK = 1 - Math.min(0.15, bkc.ciclo * 0.004 + bkc.calc * 0.003);   // ciclovias tiram gente do carro
       const jobTile = this.jobTile || (this.jobTile = new Uint8Array(N)); jobTile.fill(0);
       for (const b of this.buildings) {
         if ((b.kind !== 'C' && b.kind !== 'I') || b.abandoned || b.burning) continue;
@@ -1515,7 +1520,7 @@ const Sim = (function () {
         if (!path) continue;
         const workers = ZSTAT.R.cap[b.level - 1] * AM(b) * b.occ * 0.5;
         const reduce = clamp(1 - 0.45 * this.cov.bus[i] - 0.7 * this.cov.metro[i], 0.2, 1);
-        const trips = workers * reduce * (this.policies.transit ? 0.8 : 1) * (this.policies.bike ? 0.9 : 1);
+        const trips = workers * reduce * (this.policies.transit ? 0.8 : 1) * (this.policies.bike ? 0.9 : 1) * bikeK;
         for (const t of path) load[t] += trips;
       }
       let congested = 0, roads = 0;
@@ -2217,6 +2222,20 @@ const Sim = (function () {
     setLineBuses(id, n) { const l = (this.lines || []).find(q => q.id === id); if (l) l.buses = Math.max(1, Math.min(8, n | 0)); }
     // --- mão única e rotatória ---
     roadDeg(i) { const x = i % W, z = (i / W) | 0; let n = 0; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, zz = z + dz; if (xx >= 0 && zz >= 0 && xx < W && zz < H && this.road[zz * W + xx] && this.roadConn(i, zz * W + xx)) n++; } return n; }
+    // ciclovia (1) ou calçadão (2) num trecho reto; repetir no mesmo trecho desfaz
+    setBikeway(ax, az, bx, bz, mode) {
+      if (ax !== bx && az !== bz) return { ok: false, reason: 'Marque em linha reta (mesma fileira ou coluna).' };
+      const n = Math.max(Math.abs(bx - ax), Math.abs(bz - az)), tiles = [];
+      for (let k = 0; k <= n; k++) { const x = ax + Math.sign(bx - ax) * k, z = az + Math.sign(bz - az) * k, i = this.idx(x, z); if (!this.road[i] || this.road[i] === 3 || this.terrain[i] === T.WATER) continue; tiles.push(i); }
+      if (!tiles.length) return { ok: false, reason: mode === 2 ? 'O calçadão vai sobre ruas (não na rodovia nem em ponte).' : 'A ciclovia vai sobre ruas e avenidas (não na rodovia).' };
+      const off = tiles.every(i => this.bike[i] === mode), unit = mode === 2 ? 30 : 15;
+      if (!off && this.money < tiles.length * unit) return { ok: false, reason: 'Dinheiro insuficiente.' };
+      for (const i of tiles) { this.bike[i] = off ? 0 : mode; if (!off && mode === 2) { this.oneway[i] = 0; this.rbt[i] = 0; this.ovp[i] = 0; } this.markRoad(i % W, (i / W) | 0); }
+      if (!off) this.money -= tiles.length * unit;
+      this.roadsVersion = (this.roadsVersion || 0) + 1; this.recomputeLandValue();
+      return { ok: true, n: tiles.length, off };
+    }
+    bikeCounts() { let c1 = 0, c2 = 0; if (this.bike) for (let i = 0; i < N; i++) { if (this.bike[i] === 1) c1++; else if (this.bike[i] === 2) c2++; } return { ciclo: c1, calc: c2 }; }
     setOneway(ax, az, bx, bz) {
       if (ax !== bx && az !== bz) return { ok: false, reason: 'Marque a mão única em linha reta (mesma fileira ou coluna).' };
       if (ax === bx && az === bz) return { ok: false, reason: 'Toque no começo e depois no fim do trecho.' };
@@ -2396,7 +2415,7 @@ const Sim = (function () {
       return { slotId: this.slotId || null, 
         v: 3, W, H, seed: this.seed, scenario: { ...this.scenario }, name: this.name, money: Math.round(this.money * 100) / 100, tax: this.tax, taxBy: { ...(this.taxBy || {}) },
         month: this.month, year: this.year, stepCount: this.stepCount, maxPop: this.maxPop, nextId: this.nextId,
-        terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), oneway: enc(this.oneway), rbt: enc(this.rbt), ovp: enc(this.ovp), hwOwn: enc(this.hwOwn), sigm: enc(this.sigm), rail: enc(this.rail), flood: enc(this.flood), aging: { e: this.elderly, w: this.deadWait, c: this.deathCarry, g: this.graveUse }, road: enc(this.road), owned: enc(this.owned),
+        terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), oneway: enc(this.oneway), bike: enc(this.bike), rbt: enc(this.rbt), ovp: enc(this.ovp), hwOwn: enc(this.hwOwn), sigm: enc(this.sigm), rail: enc(this.rail), flood: enc(this.flood), aging: { e: this.elderly, w: this.deadWait, c: this.deathCarry, g: this.graveUse }, road: enc(this.road), owned: enc(this.owned),
         buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0, b.office ? 1 : 0, b.dmg | 0]),
         milestones: this.milestones.slice(), loans: this.loans.map(l => ({ ...l })), demand: { ...this.demand },
         flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, upg: this.upg || {}, works: this.works || {}, missionId: (MISSIONS[this.missionIdx] || {}).id || null, lines: this.lines || [], lineSeq: this.lineSeq || 0, chirps: (this.chirps || []).slice(-60), cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
@@ -2415,7 +2434,7 @@ const Sim = (function () {
       if (data.v === 1) data = City.migrateV1(data);
       if ((data.v !== 2 && data.v !== 3) || data.W !== W || data.H !== H) throw new Error('Arquivo de cidade inválido.');
       const c = new City(data.seed, data.scenario);
-      dec(data.terrain, c.terrain); dec(data.height, c.height); dec(data.zone, c.zone); if (data.dens) dec(data.dens, c.dens); if (data.oneway) dec(data.oneway, c.oneway); if (data.rail) dec(data.rail, c.rail); if (data.sigm) dec(data.sigm, c.sigm); if (data.flood) dec(data.flood, c.flood); if (data.aging) { c.elderly = data.aging.e || 0.1; c.deadWait = data.aging.w || 0; c.deathCarry = data.aging.c || 0; c.graveUse = data.aging.g || {}; } if (data.rbt) dec(data.rbt, c.rbt); if (data.ovp) dec(data.ovp, c.ovp); if (data.hwOwn) dec(data.hwOwn, c.hwOwn); dec(data.road, c.road); dec(data.owned, c.owned);
+      dec(data.terrain, c.terrain); dec(data.height, c.height); dec(data.zone, c.zone); if (data.dens) dec(data.dens, c.dens); if (data.oneway) dec(data.oneway, c.oneway); if (data.bike) dec(data.bike, c.bike); if (data.rail) dec(data.rail, c.rail); if (data.sigm) dec(data.sigm, c.sigm); if (data.flood) dec(data.flood, c.flood); if (data.aging) { c.elderly = data.aging.e || 0.1; c.deadWait = data.aging.w || 0; c.deathCarry = data.aging.c || 0; c.graveUse = data.aging.g || {}; } if (data.rbt) dec(data.rbt, c.rbt); if (data.ovp) dec(data.ovp, c.ovp); if (data.hwOwn) dec(data.hwOwn, c.hwOwn); dec(data.road, c.road); dec(data.owned, c.owned);
       c.recomputeWaterDist();
       c.name = data.name || 'Cidade Nova'; c.money = data.money; c.tax = data.tax; c.taxBy = data.taxBy && data.taxBy.R !== undefined ? { ...data.taxBy } : { R: data.tax, C: data.tax, I: data.tax };
       c.month = data.month; c.year = data.year; c.stepCount = data.stepCount || 0; c.maxPop = data.maxPop || 0; c.nextId = data.nextId || 1;
@@ -4816,7 +4835,7 @@ const R3 = (function () {
     trains.length = 0; if (trackMesh) { scene.remove(trackMesh); trackMesh.geometry.dispose(); } trackMesh = null; trackSeen = -1; for (const g of crossings) scene.remove(g.grp); crossings = []; railHt = null;
     agents.length = 0; cits.length = 0; homeCnt.clear(); followId = -1; carsSeeded = false; slotMap.clear(); smoke.length = 0; peds.length = 0; matches.clear(); sparks.length = 0; lists = null; fireSent.clear(); obstacles.clear(); setGhost(null); setCoverage(null); setTiles(null);
     // desenhos que dependem da cidade e não são refeitos sozinhos ao trocar de cidade
-    if (railMesh) { scene.remove(railMesh); railMesh.geometry.dispose(); railMesh = null; } railSig = '';
+    if (railMesh) { scene.remove(railMesh); railMesh.geometry.dispose(); railMesh = null; } railSig = ''; if (bikeMesh) { scene.remove(bikeMesh); bikeMesh.geometry.dispose(); bikeMesh = null; } bikeSig = '';
     if (ovpMesh) { scene.remove(ovpMesh); ovpMesh.geometry.dispose(); } ovpMesh = null; ovpSeen = -1; ovAnyVer = -1;
     for (const k in svcHelis) { scene.remove(svcHelis[k].g); delete svcHelis[k]; }
     for (const f of dfx) if (f.g) scene.remove(f.g); dfx.length = 0; shakeT = 0;
@@ -6684,7 +6703,7 @@ const R3 = (function () {
       const ux = tu % W, uz = (tu / W) | 0, uOv = ovOn && OV[tu]; const ban = firstPop && tu === from ? noFirst : -1; if (tu === from) firstPop = false;
       for (const [ox, oz] of NB4) {
         if (uOv && (u >= N ? oz !== 0 : ox !== 0)) continue;   // no viaduto só segue reto
-        const xx = ux + ox, zz = uz + oz; if (xx < 0 || zz < 0 || xx >= W || zz >= H) continue; const tv = zz * W + xx; if (tv === ban || !vConn(tu, tv)) continue;
+        const xx = ux + ox, zz = uz + oz; if (xx < 0 || zz < 0 || xx >= W || zz >= H) continue; const tv = zz * W + xx; if (tv === ban || !vConn(tu, tv)) continue; if (city.bike && city.bike[tv] === 2 && tv !== to) continue;   // calçadão: carro não passa
         if (city.oneway) { const code = ox === 1 ? 1 : ox === -1 ? 2 : oz === 1 ? 3 : 4, ou = city.oneway[tu], ov = city.oneway[tv]; if ((ou && ou !== code) || (ov && ov !== code)) continue; }
         const v = ovOn && OV[tv] && ox !== 0 ? tv + N : tv;
         const rt = city.road[tv]; let w = rt === 2 ? 0.7 : rt === 3 ? 0.55 : 1;
@@ -7621,7 +7640,7 @@ const R3 = (function () {
     if (ride && ride.p1.length > 1) { const c = newPed(ride.p1, purpose, from, ride.mode === 'metro' ? ride.stA : atTile(L.busStops, ride.stopA), r); c.ride = ride; peds.push(c); return c; }
     const c = newPed(path, purpose, from, to, r);
     // trajeto médio, de dia e sem chuva: parte do pessoal vai de bicicleta (bem mais rápido que a pé)
-    if (path.length >= 6 && !c.kid && !c.dog && !c.skirt && weather.rain < 0.25 && nightK < 0.5 && Math.random() < (window.__bikeP || (city.policies && city.policies.bike ? 0.5 : 0.22))) { c.bike = new THREE.Color(rnd(BIKES)); c.speed *= 2.6; c.bag = null; c.lat = 0.465; }
+    if (path.length >= 6 && !c.kid && !c.dog && !c.skirt && weather.rain < 0.25 && nightK < 0.5 && Math.random() < (window.__bikeP || Math.min(0.65, (city.policies && city.policies.bike ? 0.5 : 0.22) + bikeBoost()))) { c.bike = new THREE.Color(rnd(BIKES)); c.speed *= 2.6; c.bag = null; c.lat = 0.465; }
     peds.push(c); return c;
   }
   const BIKES = [0xd93a2b, 0x2b6fd9, 0x1f9d55, 0xf2b705, 0x222428, 0xe8e8e8, 0xff7a1a, 0x8a3fd1];
@@ -7946,6 +7965,31 @@ const R3 = (function () {
       h.g.userData.rot.rotation.y += dt * 30; h.g.userData.tr.rotation.z += dt * 40; h.g.userData.bea.visible = (heliT * 2 % 1) < 0.5;
       if (heliT - h.t0 > 40) h.base = null;    // de tempos em tempos troca de base
     }
+  }
+  // ciclovia (faixas verdes dos dois lados) e calçadão (piso de pedra, bancos e canteiros) desenhados por cima da rua
+  let bikeMesh = null, bikeSig = '', bikeBoostV = 0;
+  function bikeBoost() { return bikeBoostV; }
+  function syncBikeways() {
+    const B = city.bike; const sig = (city.roadsVersion || 0) + ':' + (B ? B.length : 0);
+    if (sig === bikeSig) return; bikeSig = sig;
+    if (bikeMesh) { scene.remove(bikeMesh); bikeMesh.geometry.dispose(); bikeMesh = null; }
+    if (!B) return; let n1 = 0; const gb = new GeoBuilder(), GRN = [0.24, 0.62, 0.36], WH = [0.92, 0.92, 0.88], ST = [0.72, 0.64, 0.55], ST2 = [0.62, 0.55, 0.47], BEN = [0.5, 0.33, 0.2], LEAF = [0.3, 0.58, 0.28], POT = [0.55, 0.5, 0.45];
+    for (let i = 0; i < N; i++) { const m = B[i]; if (!m || !city.road[i]) continue; const x = i % W, z = (i / W) | 0, x0 = x - HW, z0 = z - HH, y = tileY(i);
+      const L = x > 0 && vConn(i, i - 1), R = x < W - 1 && vConn(i, i + 1), U = z > 0 && vConn(i, i - W), D = z < H - 1 && vConn(i, i + W), hz = (L || R) && !(U || D) ? true : (U || D) && !(L || R) ? false : null, sw = city.road[i] === 2 ? 0.08 : 0.1;
+      if (m === 1) { n1++; if (hz === null) continue;
+        for (const [a, b] of [[sw + 0.005, sw + 0.075], [1 - sw - 0.075, 1 - sw - 0.005]]) { if (hz) solidBox(gb, x0, y + 0.031, z0 + a, x0 + 1, y + 0.034, z0 + b, GRN); else solidBox(gb, x0 + a, y + 0.031, z0, x0 + b, y + 0.034, z0 + 1, GRN); }
+        for (const a of [sw + 0.08, 1 - sw - 0.085]) { if (hz) solidBox(gb, x0, y + 0.031, z0 + a, x0 + 1, y + 0.035, z0 + a + 0.006, WH); else solidBox(gb, x0 + a, y + 0.031, z0, x0 + a + 0.006, y + 0.035, z0 + 1, WH); }
+        continue; }
+      // calçadão
+      solidBox(gb, x0, y + 0.031, z0, x0 + 1, y + 0.046, z0 + 1, ST);
+      for (let k = 0; k < 4; k++) { const t = 0.125 + k * 0.25; solidBox(gb, x0 + t - 0.05, y + 0.046, z0 + 0.1, x0 + t + 0.05, y + 0.048, z0 + 0.9, ST2); }
+      if (hz !== null && !isJunction(i) && (x + z) % 2 === 0) { const ctr = (u, v) => hz ? [x0 + u, z0 + v] : [x0 + v, z0 + u];
+        const [px, pz] = ctr(0.5, 0.5); solidBox(gb, px - 0.07, y + 0.046, pz - 0.07, px + 0.07, y + 0.1, pz + 0.07, POT); solidBox(gb, px - 0.09, y + 0.1, pz - 0.09, px + 0.09, y + 0.22, pz + 0.09, LEAF);
+        for (const v of [0.28, 0.72]) { const [bx, bz] = ctr(0.3, v); if (hz) solidBox(gb, bx - 0.09, y + 0.046, bz - 0.025, bx + 0.09, y + 0.075, bz + 0.025, BEN); else solidBox(gb, bx - 0.025, y + 0.046, bz - 0.09, bx + 0.025, y + 0.075, bz + 0.09, BEN); } }
+    }
+    bikeBoostV = Math.min(0.25, n1 * 0.006);
+    const g = gb.build(); if (!g.attributes.position || !g.attributes.position.count) return;
+    bikeMesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true })); bikeMesh.receiveShadow = true; scene.add(bikeMesh);
   }
   let railMesh = null, railSig = '';
   function syncRails() {
@@ -8926,7 +8970,7 @@ const R3 = (function () {
     }
     if (d.buildings) { syncTurbines(); syncHubs(); syncRides(); rebuildEmitters(); d.buildings = false; }
     if (city && city.flood) syncFlood();
-    if (city) syncRails();
+    if (city) { syncRails(); syncBikeways(); }
     if (overlayName && d.overlay) { overlayTick++; if (overlayTick % 2 === 0) rebuildOverlay(); d.overlay = false; }
     if (overlayName && OVERLAYS[overlayName] && OVERLAYS[overlayName].live && (ovLiveT += dtReal) > 1.5) { ovLiveT = 0; rebuildOverlay(); }
     if (mode === 'walk') { updateWalk(dtReal); updateExploreCamera(dtReal); }
@@ -9153,7 +9197,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v": 105, "date": "2026-12-10", "notes": ["🧭 De onde vem o trânsito: toque numa rua e no botão do painel. Aparecem os trajetos inteiros de quem passa por ali agora, por cor (moradores, de fora, carga, ônibus, serviços). A faixa engrossa onde passa mais gente.", "Minimapa não fica mais por cima dos avisos e da meta no celular: ele desce sozinho conforme o topo da tela.", "Trilhos do VLT agora fazem a curva junto com a rua (via dupla em arco nas esquinas).", "🏨 Hotel (Lazer): turista que dorme na cidade paga diária e passeia pelas atrações. Ônibus de turismo chegam pela rodovia e deixam grupos nas atrações. Orçamento mostra quantos dormem aqui e os leitos.", "🚚 Mercadorias: a indústria da cidade abastece o comércio (frete curto, até +8% na renda das lojas); o que falta chega de caminhão pela rodovia. Resumo em Linhas de transporte.", "Nova lei 🌙 Carga só à noite: tira os caminhões de entrega do trânsito do dia (frete 5% mais caro).", "🐦 Chirper: os moradores postam o que acham da cidade (trânsito, impostos, emprego, serviços, poluição, novidades). Botão 🐦 no topo, com 'Humor nas redes' e 📍 para ir ao lugar da reclamação.", "VLT com rua própria: via dupla de trilhos embutidos em cada faixa, leito de concreto, postes e rede aérea; o bonde anda sempre sobre os trilhos.", "Metrô visível: em Linhas, o trajeto aparece tracejado seguindo o túnel sob as ruas, com marcador em cada estação.", "Linhas de ônibus com rota inteligente: ao fechar a linha o jogo reordena os pontos no menor trajeto e sem retorno no meio da rua (botão ✨ em Linhas refaz a rota de linhas antigas).", "Ponto de ônibus novo: o jogo sugere incluir na linha mais próxima, no lugar certo do trajeto, ou montar uma linha nova com os pontos soltos.", "Trânsito mais realista: sem retorno no meio da rua (só em rua sem saída), semáforo não segura carro quando o outro lado está vazio, e motoristas preferem seguir reto em vez de zigue-zague.", "Correção: trilhos do VLT (e viadutos) da cidade anterior apareciam em cidade nova.", "🏙️ Minhas cidades (Menu): várias cidades salvas. Nova cidade guarda a atual; dá para abrir, trocar e apagar.", "🛣️ Rodovia (em Ruas): estenda a rodovia a partir dela, até fora do seu terreno.", "Painéis no celular viram uma gaveta baixa e translúcida: toque no título para expandir; a câmera centraliza a cidade acima dela. Avisos grandes (como novo título da cidade) também aparecem embaixo.", "Começo de jogo mais leve: a manutenção cresce com o porte da cidade, e o ⚠️ avisa quando o mês fecha no vermelho.", "🌉 Viaduto (em Ruas): num cruzamento de 4 ruas, uma passa por cima da outra.", "Desastres novos: terremoto, tornado e meteoro, com prédios danificados que se recuperam. Novo 🛡️ Abrigo.", "Estações do ano: neve no inverno (dá para desligar no Menu), outono alaranjado, primavera florida.", "Ensino em níveis: 🏫 fundamental, 🎒 médio, 🎓 universidade e 📚 biblioteca.", "Seguir um morador (Menu → 👤): idade, humor, pensamento e o diário do dia. Toque numa ambulância, viatura ou caminhão de lixo para ver o que faz.", "🏗️ Obras: melhorias dos serviços (frota, rondas, helicópteros) e grandes obras da cidade.", "Serviços podem ser construídos no lugar de casas e lojas. O ⚠️ mostra onde zonear, cobertura de bombeiros/polícia, poluição, abandonos, cruzamentos congestionados e a meta atual.", "Resumo do ano, notícias repetidas agrupadas, cemitérios com 1.000 vagas e demolição de trilhos."]};
+  const APP_VERSION = {"v": 106, "date": "2026-12-10", "notes": ["🚲 Ciclovia e 🚶 Calçadão (em Ruas): marque o começo e o fim do trecho. Ciclovia pinta faixas de bicicleta, traz mais ciclistas e menos carros. Calçadão fecha a rua para carros, com piso de pedra, bancos e canteiros, e valoriza lojas e casas em volta.", "🧭 De onde vem o trânsito: toque numa rua e no botão do painel. Aparecem os trajetos inteiros de quem passa por ali agora, por cor (moradores, de fora, carga, ônibus, serviços). A faixa engrossa onde passa mais gente.", "Minimapa não fica mais por cima dos avisos e da meta no celular: ele desce sozinho conforme o topo da tela.", "Trilhos do VLT agora fazem a curva junto com a rua (via dupla em arco nas esquinas).", "🏨 Hotel (Lazer): turista que dorme na cidade paga diária e passeia pelas atrações. Ônibus de turismo chegam pela rodovia e deixam grupos nas atrações. Orçamento mostra quantos dormem aqui e os leitos.", "🚚 Mercadorias: a indústria da cidade abastece o comércio (frete curto, até +8% na renda das lojas); o que falta chega de caminhão pela rodovia. Resumo em Linhas de transporte.", "Nova lei 🌙 Carga só à noite: tira os caminhões de entrega do trânsito do dia (frete 5% mais caro).", "🐦 Chirper: os moradores postam o que acham da cidade (trânsito, impostos, emprego, serviços, poluição, novidades). Botão 🐦 no topo, com 'Humor nas redes' e 📍 para ir ao lugar da reclamação.", "VLT com rua própria: via dupla de trilhos embutidos em cada faixa, leito de concreto, postes e rede aérea; o bonde anda sempre sobre os trilhos.", "Metrô visível: em Linhas, o trajeto aparece tracejado seguindo o túnel sob as ruas, com marcador em cada estação.", "Linhas de ônibus com rota inteligente: ao fechar a linha o jogo reordena os pontos no menor trajeto e sem retorno no meio da rua (botão ✨ em Linhas refaz a rota de linhas antigas).", "Ponto de ônibus novo: o jogo sugere incluir na linha mais próxima, no lugar certo do trajeto, ou montar uma linha nova com os pontos soltos.", "Trânsito mais realista: sem retorno no meio da rua (só em rua sem saída), semáforo não segura carro quando o outro lado está vazio, e motoristas preferem seguir reto em vez de zigue-zague.", "Correção: trilhos do VLT (e viadutos) da cidade anterior apareciam em cidade nova.", "🏙️ Minhas cidades (Menu): várias cidades salvas. Nova cidade guarda a atual; dá para abrir, trocar e apagar.", "🛣️ Rodovia (em Ruas): estenda a rodovia a partir dela, até fora do seu terreno.", "Painéis no celular viram uma gaveta baixa e translúcida: toque no título para expandir; a câmera centraliza a cidade acima dela. Avisos grandes (como novo título da cidade) também aparecem embaixo.", "Começo de jogo mais leve: a manutenção cresce com o porte da cidade, e o ⚠️ avisa quando o mês fecha no vermelho.", "🌉 Viaduto (em Ruas): num cruzamento de 4 ruas, uma passa por cima da outra.", "Desastres novos: terremoto, tornado e meteoro, com prédios danificados que se recuperam. Novo 🛡️ Abrigo.", "Estações do ano: neve no inverno (dá para desligar no Menu), outono alaranjado, primavera florida.", "Ensino em níveis: 🏫 fundamental, 🎒 médio, 🎓 universidade e 📚 biblioteca.", "Seguir um morador (Menu → 👤): idade, humor, pensamento e o diário do dia. Toque numa ambulância, viatura ou caminhão de lixo para ver o que faz.", "🏗️ Obras: melhorias dos serviços (frota, rondas, helicópteros) e grandes obras da cidade.", "Serviços podem ser construídos no lugar de casas e lojas. O ⚠️ mostra onde zonear, cobertura de bombeiros/polícia, poluição, abandonos, cruzamentos congestionados e a meta atual.", "Resumo do ano, notícias repetidas agrupadas, cemitérios com 1.000 vagas e demolição de trilhos."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -9268,7 +9312,7 @@ const Snd = (function () {
   const CATS = [
     { id: 'hand', ic: '✋', lb: 'Mover', tools: [] },
     { id: 'demolish', ic: '🚜', lb: 'Demolir', tools: ['bulldoze'] },
-    { id: 'roads', ic: '🛣️', lb: 'Ruas', tools: ['road', 'avenue', 'highway', 'rail', 'oneway', 'signal', 'rbt', 'overpass', 'bulldoze'] },
+    { id: 'roads', ic: '🛣️', lb: 'Ruas', tools: ['road', 'avenue', 'highway', 'rail', 'oneway', 'bikeway', 'pedway', 'signal', 'rbt', 'overpass', 'bulldoze'] },
     { id: 'zones', ic: '🏘️', lb: 'Zonas', tools: ['zoneR', 'zoneRH', 'zoneC', 'zoneCH', 'zoneO', 'zoneI'] },
     { id: 'energy', ic: '⚡', lb: 'Energia', tools: ['wind', 'solar', 'coal', 'water'] },
     { id: 'services', ic: '🏛️', lb: 'Serviços', tools: ['police', 'fire', 'shelter', 'school', 'library', 'highschool', 'hospital', 'university', 'bus', 'busline', 'tramline', 'metro', 'metroline', 'trainst', 'trainline', 'port', 'cruise', 'airport', 'landfill', 'recycling', 'cemetery', 'cargo'] },
@@ -9287,6 +9331,8 @@ const Snd = (function () {
     rail: { ic: '🛤️', lb: 'Trilho', cost: 30, hint: 'Desenhe os trilhos como uma rua (toque no começo e no fim). Podem cruzar ruas (passagem de nível) e a água (vira ponte, $150 a quadra), mas não a rodovia. Encoste o trilho na Estação de trem.' },
     trainline: { ic: '🚆', lb: 'Linha de trem', cost: 4000, hint: 'Toque nas estações de trem na ordem e de novo na primeira para fechar ($4000). As estações precisam estar ligadas por trilhos. Trem leva gente longe e rápido; trilho até a borda do mapa traz turistas e cargas de fora.' },
     metroline: { ic: '🚇', lb: 'Linha de metrô', cost: 3000, hint: 'Toque nas estações de metrô na ordem e, para fechar, de novo na primeira ($3000 a linha, mais manutenção por trem). Com linhas, o metrô só leva gente entre estações da mesma linha; mais trens = menos espera.' },
+    bikeway: { ic: '🚲', lb: 'Ciclovia', cost: 15, hint: 'Toque no começo e no fim do trecho de rua: faixas de bicicleta dos dois lados ($15 por quadra). Mais ciclistas, menos carros e o entorno valoriza. Repita no mesmo trecho para tirar.' },
+    pedway: { ic: '🚶', lb: 'Calçadão', cost: 30, hint: 'Toque no começo e no fim do trecho: a rua vira calçadão, só para pedestres e bicicletas ($30 por quadra). Carro não passa; lojas em volta vendem mais e casas ficam mais felizes. Repita para desfazer.' },
     oneway: { ic: '⬆️', lb: 'Mão única', cost: 5, hint: 'Toque no começo do trecho e depois no fim: os carros só andam nesse sentido ($5 por quadra). Cruzamentos ficam de fora. Repita no mesmo trecho e sentido para voltar a mão dupla.' },
     signal: { ic: '🚦', lb: 'Semáforo', cost: 150, hint: 'Toque num cruzamento para escolher: Automático (o jogo decide) → Com semáforo ($150) → Sem semáforo (quem chega espera a vez) → Automático. Dica: rua lateral pequena saindo numa rua cheia flui melhor sem; cruzamento de duas ruas cheias, com.' },
     overpass: { ic: '🌉', lb: 'Viaduto', cost: 2500, hint: 'Toque num cruzamento de 4 ruas: uma rua passa por cima da outra ($2.500). Ninguém para, mas ali não dá para virar. Precisa de uma quadra reta antes e depois para as rampas. Toque de novo para trocar qual passa por cima, e de novo para tirar.' },
@@ -9476,7 +9522,7 @@ const Snd = (function () {
     for (const b of c.buildings) { if (b.kind !== 'R' || b.cons > 0) continue; const bx = b.x + 0.5, bz = b.z + 0.5; if (Math.hypot(bx - cx, bz - cz) > R * 0.85) continue; if (c.cov[d.cov][c.idx(b.x, b.z)] < 0.15) n++; }
     return n;
   }
-  function setTool(id) { setTimeout(() => syncPanelClass(), 0);
+  function setTool(id) { state.bwStart = null; setTimeout(() => syncPanelClass(), 0);
     const d = DEFS[id] || HAND[id];
     if (d && d.unlock && !state.city.isUnlocked(id)) { toast(`${d.name} libera com ${d.unlock} habitantes.`, 'info'); sfx('error'); return; }
     if (id === 'photo') { takePhoto(); return; }
@@ -9774,6 +9820,12 @@ const Snd = (function () {
     if (tool === 'signal') { const r = c.setSignalMode(x, z); if (!r.ok) toast(r.reason, 'warn'); else { sfx(r.mode === 2 ? 'demolish' : 'build'); toast(['🚦 Automático: o jogo decide se tem semáforo aqui.', '🚦 Com semáforo sempre.', '🚦 Sem semáforo: quem chega espera a vez.'][r.mode], 'info', 2500); state.dbDirty = true; } return; }
     if (tool === 'overpass') { const r = withUndo('Viaduto', () => c.setOverpass(x, z)); if (!r.ok) toast(r.reason, 'warn'); else { sfx(r.mode ? 'build' : 'demolish'); toast(r.mode === 1 ? '🌉 Viaduto: a rua norte–sul passa por cima.' : r.mode === 2 ? '🌉 Viaduto: a rua leste–oeste passa por cima.' : 'Viaduto removido.', 'info', 2500); state.dbDirty = true; } return; }
     if (tool === 'rbt') { const r = c.toggleRbt(x, z); if (!r.ok) toast(r.reason, 'warn'); else { sfx(r.on ? 'build' : 'demolish'); toast(r.on ? 'Rotatória pronta: o semáforo saiu daqui.' : 'Rotatória removida.', 'info', 2500); state.dbDirty = true; } return; }
+    if (tool === 'bikeway' || tool === 'pedway') {
+      if (!state.bwStart) { if (!c.road[c.idx(x, z)]) { toast('Comece numa rua.', 'warn'); return; } state.bwStart = { x, z }; toast('Agora toque no fim do trecho (na mesma fileira ou coluna).', 'info', 3000); sfx('click'); return; }
+      const a = state.bwStart; state.bwStart = null; const md = tool === 'pedway' ? 2 : 1, r = c.setBikeway(a.x, a.z, x, z, md);
+      if (!r.ok) toast(r.reason, 'warn'); else { sfx(r.off ? 'demolish' : 'build'); toast(r.off ? `${md === 2 ? 'Calçadão' : 'Ciclovia'} removido(a) em ${r.n} quadras.` : md === 2 ? `🚶 Calçadão em ${r.n} quadras: carros passam a contornar.` : `🚲 Ciclovia em ${r.n} quadras.`, 'info', 3000); state.dbDirty = true; }
+      return;
+    }
     if (tool === 'oneway') {
       if (!state.owStart) { if (!c.road[c.idx(x, z)]) { toast('Comece numa rua.', 'warn'); return; } state.owStart = { x, z }; R3.setCursor && 0; toast('Agora toque no fim do trecho (na mesma fileira ou coluna).', 'info', 3000); sfx('click'); return; }
       const a = state.owStart; state.owStart = null; const r = c.setOneway(a.x, a.z, x, z);
