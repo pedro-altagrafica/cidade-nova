@@ -82,6 +82,15 @@ small { color: var(--muted); }
 .chip.news { position: relative; padding: 4px 9px; font-size: 15px; line-height: 1; cursor: pointer; }
 #news-badge { position: absolute; top: -6px; right: -6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--bad); color: #fff; font-size: 10px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; border: 1px solid rgba(0, 0, 0, 0.35); }
 #news-badge[hidden] { display: none; }
+#chirp-badge { position: absolute; top: -6px; right: -6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: #1d9bf0; color: #fff; font-size: 10px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; border: 1px solid rgba(0, 0, 0, 0.35); }
+#chirp-badge[hidden] { display: none; }
+ul.chirps { list-style: none; margin: 6px 0 0; padding: 0; }
+ul.chirps li { display: flex; gap: 8px; padding: 8px 4px; border-bottom: 1px solid rgba(127, 127, 127, 0.2); font-size: 13px; line-height: 1.35; }
+ul.chirps li .av { font-size: 22px; line-height: 1; width: 30px; height: 30px; border-radius: 50%; background: rgba(127, 127, 127, 0.18); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+ul.chirps li small { opacity: 0.7; }
+ul.chirps li.neg { border-left: 3px solid var(--bad); padding-left: 7px; }
+ul.chirps li.pos { border-left: 3px solid #3fb96b; padding-left: 7px; }
+ul.chirps li > div { min-width: 0; }
 
 /* ---------- dicas e avisos ---------- */
 .hint { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(176px + env(safe-area-inset-bottom, 0px)); z-index: 4; max-width: min(88vw, 460px); width: max-content; background: var(--glass); border: 1px solid var(--line); border-radius: 10px; padding: 5px 10px; font-size: 11.5px; line-height: 1.3; color: var(--muted); pointer-events: none; text-align: center; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
@@ -354,6 +363,7 @@ body.intro-on #hud, body.intro-on #toolbar, body.intro-on #hint, body.intro-on #
     <div class="speed" id="speed" role="group" aria-label="Velocidade">
       <button type="button" data-speed="0" title="Pausar">⏸</button><button type="button" data-speed="1" class="on" title="Normal">▶</button><button type="button" data-speed="2" title="Rápido">▶▶</button><button type="button" data-speed="4" title="Muito rápido">▶▶▶</button>
     </div>
+    <button class="chip news" id="btn-chirp" type="button" aria-label="Chirper: o que os moradores dizem" title="Chirper">🐦<span id="chirp-badge" class="nbadge" hidden>0</span></button>
     <button class="chip news" id="btn-news" type="button" aria-label="Notícias da cidade" title="Notícias">📰<span id="news-badge" hidden>0</span></button>
     <button class="chip news" id="btn-todo" type="button" aria-label="O que resolver agora" title="O que resolver agora">⚠️<span id="todo-badge" hidden>0</span></button>
     <button class="chip warn-chip" id="hud-warn" type="button" hidden></button>
@@ -2382,7 +2392,7 @@ const Sim = (function () {
         terrain: enc(this.terrain), height: enc(this.height), zone: enc(this.zone), dens: enc(this.dens), oneway: enc(this.oneway), rbt: enc(this.rbt), ovp: enc(this.ovp), hwOwn: enc(this.hwOwn), sigm: enc(this.sigm), rail: enc(this.rail), flood: enc(this.flood), aging: { e: this.elderly, w: this.deadWait, c: this.deathCarry, g: this.graveUse }, road: enc(this.road), owned: enc(this.owned),
         buildings: this.buildings.map(b => [b.id, b.kind, b.x, b.z, b.size, b.level, Math.round(b.occ * 1000) / 1000, Math.round(b.happy), b.age, b.abandoned ? 1 : 0, b.badMonths, b.seed, b.rot | 0, b.h | 0, b.burning ? 1 : 0, b.fireMonths | 0, b.hand ? 1 : 0, b.cons | 0, b.w | 0, b.d | 0, b.office ? 1 : 0, b.dmg | 0]),
         milestones: this.milestones.slice(), loans: this.loans.map(l => ({ ...l })), demand: { ...this.demand },
-        flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, upg: this.upg || {}, works: this.works || {}, missionId: (MISSIONS[this.missionIdx] || {}).id || null, lines: this.lines || [], lineSeq: this.lineSeq || 0, cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
+        flags: { ...this.flags }, requests: this.requests || [], hoodJoy: this.hoodJoy || [], hoods: this.hoods || {}, budget: this.budget || {}, upg: this.upg || {}, works: this.works || {}, missionId: (MISSIONS[this.missionIdx] || {}).id || null, lines: this.lines || [], lineSeq: this.lineSeq || 0, chirps: (this.chirps || []).slice(-60), cits: this.citsSave || undefined, ...this.curveSave(), policies: { ...this.policies }, history: this.history.slice(-120), missionIdx: this.missionIdx, achievements: this.achievements.slice(), counters: { ...this.counters },
         log: this.log.slice(-40), yearLog: this.yearLog || [], view: view || null, savedAt: Date.now(),
       };
     }
@@ -2411,7 +2421,7 @@ const Sim = (function () {
       }
       c._groups = null; c._grpDirty = true;     // os conjuntos são recalculados com os prédios já carregados
       c.milestones = data.milestones || []; c.loans = data.loans || []; c.demand = data.demand || c.demand;
-      c.citsSave = Array.isArray(data.cits) ? data.cits : null; c.flags = Object.assign(c.flags, data.flags || {}); c.policies = data.policies || {}; c.upg = data.upg || {}; c.works = data.works || {}; c.hoods = data.hoods && typeof data.hoods === 'object' ? data.hoods : {}; c.budget = data.budget && typeof data.budget === 'object' ? data.budget : {}; c.lines = Array.isArray(data.lines) ? data.lines : []; c.lineSeq = data.lineSeq || c.lines.length; c.requests = Array.isArray(data.requests) ? data.requests : []; c.hoodJoy = Array.isArray(data.hoodJoy) ? data.hoodJoy : []; c.history = data.history || [];
+      c.citsSave = Array.isArray(data.cits) ? data.cits : null; c.flags = Object.assign(c.flags, data.flags || {}); c.policies = data.policies || {}; c.upg = data.upg || {}; c.works = data.works || {}; c.hoods = data.hoods && typeof data.hoods === 'object' ? data.hoods : {}; c.budget = data.budget && typeof data.budget === 'object' ? data.budget : {}; c.lines = Array.isArray(data.lines) ? data.lines : []; c.chirps = Array.isArray(data.chirps) ? data.chirps : []; c.lineSeq = data.lineSeq || c.lines.length; c.requests = Array.isArray(data.requests) ? data.requests : []; c.hoodJoy = Array.isArray(data.hoodJoy) ? data.hoodJoy : []; c.history = data.history || [];
       c.missionIdx = data.missionIdx || 0;
       { const OLD = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12', 'm13', 'm14', 'm15'], id = data.missionId || OLD[c.missionIdx], k = id ? MISSIONS.findIndex(m => m.id === id) : -1; c.missionIdx = k >= 0 ? k : data.missionId ? c.missionIdx : c.missionIdx >= OLD.length ? MISSIONS.length : c.missionIdx; } c.achievements = data.achievements || []; c.counters = Object.assign(c.counters, data.counters || {});
       c.log = data.log || []; c.yearLog = data.yearLog || [];
@@ -9096,7 +9106,7 @@ const Snd = (function () {
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
-  const APP_VERSION = {"v": 100, "date": "2026-12-10", "notes": ["VLT com rua própria: via dupla de trilhos embutidos em cada faixa, leito de concreto, postes e rede aérea; o bonde anda sempre sobre os trilhos.", "Metrô visível: em Linhas, o trajeto aparece tracejado seguindo o túnel sob as ruas, com marcador em cada estação.", "Linhas de ônibus com rota inteligente: ao fechar a linha o jogo reordena os pontos no menor trajeto e sem retorno no meio da rua (botão ✨ em Linhas refaz a rota de linhas antigas).", "Ponto de ônibus novo: o jogo sugere incluir na linha mais próxima, no lugar certo do trajeto, ou montar uma linha nova com os pontos soltos.", "Trânsito mais realista: sem retorno no meio da rua (só em rua sem saída), semáforo não segura carro quando o outro lado está vazio, e motoristas preferem seguir reto em vez de zigue-zague.", "Correção: trilhos do VLT (e viadutos) da cidade anterior apareciam em cidade nova.", "🏙️ Minhas cidades (Menu): várias cidades salvas. Nova cidade guarda a atual; dá para abrir, trocar e apagar.", "🛣️ Rodovia (em Ruas): estenda a rodovia a partir dela, até fora do seu terreno.", "Painéis no celular viram uma gaveta baixa e translúcida: toque no título para expandir; a câmera centraliza a cidade acima dela. Avisos grandes (como novo título da cidade) também aparecem embaixo.", "Começo de jogo mais leve: a manutenção cresce com o porte da cidade, e o ⚠️ avisa quando o mês fecha no vermelho.", "🌉 Viaduto (em Ruas): num cruzamento de 4 ruas, uma passa por cima da outra.", "Desastres novos: terremoto, tornado e meteoro, com prédios danificados que se recuperam. Novo 🛡️ Abrigo.", "Estações do ano: neve no inverno (dá para desligar no Menu), outono alaranjado, primavera florida.", "Ensino em níveis: 🏫 fundamental, 🎒 médio, 🎓 universidade e 📚 biblioteca.", "Seguir um morador (Menu → 👤): idade, humor, pensamento e o diário do dia. Toque numa ambulância, viatura ou caminhão de lixo para ver o que faz.", "🏗️ Obras: melhorias dos serviços (frota, rondas, helicópteros) e grandes obras da cidade.", "Serviços podem ser construídos no lugar de casas e lojas. O ⚠️ mostra onde zonear, cobertura de bombeiros/polícia, poluição, abandonos, cruzamentos congestionados e a meta atual.", "Resumo do ano, notícias repetidas agrupadas, cemitérios com 1.000 vagas e demolição de trilhos."]};
+  const APP_VERSION = {"v": 101, "date": "2026-12-10", "notes": ["🐦 Chirper: os moradores postam o que acham da cidade (trânsito, impostos, emprego, serviços, poluição, novidades). Botão 🐦 no topo, com 'Humor nas redes' e 📍 para ir ao lugar da reclamação.", "VLT com rua própria: via dupla de trilhos embutidos em cada faixa, leito de concreto, postes e rede aérea; o bonde anda sempre sobre os trilhos.", "Metrô visível: em Linhas, o trajeto aparece tracejado seguindo o túnel sob as ruas, com marcador em cada estação.", "Linhas de ônibus com rota inteligente: ao fechar a linha o jogo reordena os pontos no menor trajeto e sem retorno no meio da rua (botão ✨ em Linhas refaz a rota de linhas antigas).", "Ponto de ônibus novo: o jogo sugere incluir na linha mais próxima, no lugar certo do trajeto, ou montar uma linha nova com os pontos soltos.", "Trânsito mais realista: sem retorno no meio da rua (só em rua sem saída), semáforo não segura carro quando o outro lado está vazio, e motoristas preferem seguir reto em vez de zigue-zague.", "Correção: trilhos do VLT (e viadutos) da cidade anterior apareciam em cidade nova.", "🏙️ Minhas cidades (Menu): várias cidades salvas. Nova cidade guarda a atual; dá para abrir, trocar e apagar.", "🛣️ Rodovia (em Ruas): estenda a rodovia a partir dela, até fora do seu terreno.", "Painéis no celular viram uma gaveta baixa e translúcida: toque no título para expandir; a câmera centraliza a cidade acima dela. Avisos grandes (como novo título da cidade) também aparecem embaixo.", "Começo de jogo mais leve: a manutenção cresce com o porte da cidade, e o ⚠️ avisa quando o mês fecha no vermelho.", "🌉 Viaduto (em Ruas): num cruzamento de 4 ruas, uma passa por cima da outra.", "Desastres novos: terremoto, tornado e meteoro, com prédios danificados que se recuperam. Novo 🛡️ Abrigo.", "Estações do ano: neve no inverno (dá para desligar no Menu), outono alaranjado, primavera florida.", "Ensino em níveis: 🏫 fundamental, 🎒 médio, 🎓 universidade e 📚 biblioteca.", "Seguir um morador (Menu → 👤): idade, humor, pensamento e o diário do dia. Toque numa ambulância, viatura ou caminhão de lixo para ver o que faz.", "🏗️ Obras: melhorias dos serviços (frota, rondas, helicópteros) e grandes obras da cidade.", "Serviços podem ser construídos no lugar de casas e lojas. O ⚠️ mostra onde zonear, cobertura de bombeiros/polícia, poluição, abandonos, cruzamentos congestionados e a meta atual.", "Resumo do ano, notícias repetidas agrupadas, cemitérios com 1.000 vagas e demolição de trilhos."]};
   const VER = (typeof APP_VERSION !== 'undefined' && APP_VERSION) || { v: 0, date: '', notes: [] };
   const verDate = () => { const p = String(VER.date || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const { City, DEFS, HAND, TERRA, ROADS, ISSUE_TIPS, ZONE_NAMES, LEVEL_NAMES, ZSTAT, MISSIONS, ACHIEVEMENTS, SCENARIOS, T, Z, W, H, PARCEL, PX } = Sim;
@@ -10083,6 +10093,7 @@ const Snd = (function () {
     const panel = $('#panel'); panel.hidden = false; $('#hint').hidden = true; syncPanelClass();
     document.querySelectorAll('#cats [data-panel]').forEach(b => b.classList.toggle('on', b.dataset.panel === name));
     if (name === 'news') { state.unread = 0; updateNewsBadge(); }
+    if (name === 'chirper') { state.chirpUnread = 0; updateChirpBadge(); }
     panel.classList.remove('tall'); renderPanel();
     panel.scrollTop = 0; setTimeout(syncInset, 30);
   }
@@ -10099,7 +10110,7 @@ const Snd = (function () {
   new ResizeObserver(() => syncInset()).observe(document.getElementById('panel'));
   function renderPanel() {
     const body = $('#panel-body'), title = $('#panel-title');
-    const map = { todo: renderTodo, lines: renderLines, hood: renderHood, cit: renderCit, info: renderInfo, budget: renderBudget, invest: renderInvest, cities: renderCities, maps: renderMaps, style: renderStyle, menu: renderMenu, missions: renderMissions, news: renderNews };
+    const map = { chirper: renderChirper, todo: renderTodo, lines: renderLines, hood: renderHood, cit: renderCit, info: renderInfo, budget: renderBudget, invest: renderInvest, cities: renderCities, maps: renderMaps, style: renderStyle, menu: renderMenu, missions: renderMissions, news: renderNews };
     const fn = map[state.panel]; if (!fn) return;
     const r = fn(state.panelArg);
     title.textContent = r.title; body.innerHTML = r.html;
@@ -10515,6 +10526,59 @@ const Snd = (function () {
     } };
   }
 
+
+  /* ---------- Chirper: os moradores comentam a cidade ---------- */
+  const CH_FIRST = ['Ana', 'Bruno', 'Carla', 'Diego', 'Elisa', 'Fábio', 'Gabi', 'Heitor', 'Íris', 'João', 'Karina', 'Lucas', 'Marina', 'Nico', 'Olívia', 'Paulo', 'Rafa', 'Sofia', 'Tiago', 'Vera', 'Duda', 'Caio', 'Bia', 'Léo', 'Manu', 'Zeca', 'Lara', 'Davi'];
+  const CH_LAST = ['Silva', 'Souza', 'Lima', 'Costa', 'Rocha', 'Alves', 'Melo', 'Dias', 'Pires', 'Ramos', 'Neves', 'Prado'];
+  const CH_AV = ['🙂', '😎', '🧑‍🦱', '👩‍🦰', '🧔', '👵', '👴', '👩‍💼', '🧑‍🎓', '👨‍🔧', '👩‍🍳', '🧑‍🎨', '🐶', '🌻'];
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  function chirpTopics() {
+    const c = state.city, s = c.stats || {}, T = [], add = (w, mood, texts, at, tag) => T.push({ w, mood, texts, at, tag });
+    const nm = c.name || 'Cidade Nova', se = c.season ? c.season() : '';
+    const hs = R3.hotspots ? R3.hotspots(3) : []; if (hs.length) add(3 + hs.length, -1, ['Preso no trânsito de novo... a mesma esquina todo dia 😤 #engarrafamento', 'Alguém explica esse congestionamento? Levei 40 min pra andar 3 quadras.', 'Prefeitura, um semáforo melhor ou uma rotatória ali, por favor! 🚦', 'Bom dia pra todo mundo, menos pra quem projetou esse cruzamento.'], hs[0], '#trânsito');
+    else if (s.pop > 300) add(1.5, 1, ['Cheguei no trabalho em 10 minutos. Trânsito livre hoje! 🚗💨', 'Gosto de como as ruas fluem por aqui.'], null, '#trânsito');
+    const u0 = s.unemp || 0, u = u0 <= 1 ? u0 * 100 : u0; if (u > 8) add(2 + u / 5, -1, ['Mandei currículo pra tudo que é lugar e nada... 😔 #desemprego', 'Falta emprego nessa cidade. Cadê as indústrias e o comércio?', 'Mais um mês procurando trabalho.'], null, '#emprego');
+    else if (s.pop > 200 && u < 3) add(1, 1, ['Primeiro dia no emprego novo! 💼', 'Aqui não falta trabalho, isso é bom demais.'], null, '#emprego');
+    const t = c.taxOf ? Math.max(c.taxOf('R'), c.taxOf('C'), c.taxOf('I')) : c.tax; if (t >= 13) add(2 + (t - 12), -1, [`Imposto de ${t}%?! Assim não dá. 💸`, 'O IPTU veio salgado esse mês...', 'Pago imposto alto e quero ver serviço bom em troca!'], null, '#impostos');
+    else if (t <= 6) add(1, 1, ['Imposto baixinho, adoro. 😄', 'Pelo menos o imposto aqui é justo.'], null, '#impostos');
+    if ((s.happy || 0) >= 72) add(2, 1, [`Amo morar em ${nm}! ❤️`, `${nm} tá cada dia mais bonita.`, 'Café na praça, sol, vizinhos legais. Vida boa. ☕', 'Melhor cidade pra criar os filhos.'], null, '#amominhacidade');
+    if ((s.happy || 0) < 45 && s.pop > 50) add(2, -1, ['Tá difícil morar aqui...', 'Pensando seriamente em me mudar. 😞', `Quem manda em ${nm}? Precisamos conversar.`], null, '#prefeitura');
+    for (const [k, lab, txt] of [['hospital', 'saúde', ['Fiquei 3 horas esperando atendimento. Precisamos de um hospital mais perto! 🏥', 'Meu bairro não tem posto de saúde nenhum.']], ['police', 'segurança', ['Levaram a bicicleta do vizinho ontem. Cadê a polícia? 🚓', 'Não vejo uma viatura por aqui faz tempo.']], ['fire', 'bombeiros', ['Se pegar fogo aqui, o bombeiro demora uma eternidade. 🔥', 'Bairro sem quartel de bombeiros perto me dá medo.']], ['school', 'educação', ['Meu filho tem que atravessar a cidade pra ir à escola. 🏫', 'Falta escola no nosso bairro!']]]) {
+      if (!c.uncovered || !c.cov || !c.cov[k]) continue; const un = c.uncovered(k); if (un.n >= 4) add(1 + Math.min(3, un.n / 6), -1, txt, { x: un.x, z: un.z }, '#' + lab);
+    }
+    if (c.polluters) { const pl = c.polluters(); if (pl.length && pl[0].n >= 3) add(2, -1, [`O ar perto da ${pl[0].name} tá horrível. 😷`, 'Roupa no varal ficou cinza de novo. Poluição!', `Moro do lado de ${pl[0].name === 'indústria' ? 'uma fábrica' : pl[0].name} e não aguento mais o cheiro.`], { x: pl[0].b.x, z: pl[0].b.z }, '#poluição'); }
+    if ((s.crimeAvg || 0) > 0.35) add(2, -1, ['Não ando mais sozinho à noite por aqui. 😟', 'Mais um assalto no bairro...'], null, '#segurança');
+    if (se === 'inverno') add(1, 0, ['Que frio! ❄️ Chocolate quente e cobertor.', 'Inverno chegou com tudo.'], null, '#inverno');
+    if (se === 'verao') add(1, 0, ['Calor de 35 graus 🥵 cadê a praia?', 'Sorvete no parque, melhor programa do verão. 🍦'], null, '#verão');
+    if (se === 'primavera') add(0.8, 1, ['As árvores floridas da cidade estão lindas 🌸', 'Primavera é a melhor época aqui.'], null, '#primavera');
+    if ((s.tourists || 0) > 50) add(1.5, 1, ['Cheio de turista tirando foto no centro hoje 📸', 'Recebi amigos de fora e eles amaram a cidade!', 'O comércio tá bombando com os turistas.'], null, '#turismo');
+    if (c.lines && c.lines.length && R3.lineStats) { for (const l of c.lines) { const st = R3.lineStats(l.id); if (st && st.wait !== null && st.wait > 25) { add(2, -1, [`Esperando a ${l.name} faz meia hora... 🚌`, `${l.name} sempre lotada e atrasada.`], null, '#transporte'); break; } if (st && st.perMin > 3) { add(1, 1, [`Vou de ${l.name} todo dia, rapidinho. 👍`, 'Ônibus no horário, quem diria!'], null, '#transporte'); break; } } }
+    if (c.money < 0) add(1.5, -1, ['Ouvi dizer que a prefeitura tá no vermelho... 🤔', 'Cidade endividada, hein?'], null, '#contas');
+    // fatos do mês (inaugurações, incêndios...) viram assunto
+    const recent = (c.log || []).filter(e => e.y === c.year && Math.abs((e.m || 0) - c.month) <= 1 && !/📅/.test(e.text)).slice(-6);
+    for (const e of recent) { const txt = String(e.text).replace(/\s+/g, ' ').slice(0, 90); if (e.kind === 'good') add(1.5, 1, [`Viram? ${txt} 👏`, `Finalmente! ${txt}`], e.x !== undefined ? { x: e.x, z: e.z } : null, '#novidade'); else if (e.kind === 'bad') add(1.5, -1, [`Gente... ${txt} 😱`, `Alguém viu isso? ${txt}`], e.x !== undefined ? { x: e.x, z: e.z } : null, '#urgente'); }
+    return T;
+  }
+  function genChirps(n) {
+    const c = state.city; if (!c || (c.stats && c.stats.pop < 10)) return 0; const T = chirpTopics(); if (!T.length) return 0;
+    if (!c.chirps) c.chirps = []; let made = 0;
+    for (let k = 0; k < n; k++) { const tot = T.reduce((a, t) => a + t.w, 0); let r = Math.random() * tot, t = T[0]; for (const q of T) { r -= q.w; if (r <= 0) { t = q; break; } }
+      T.splice(T.indexOf(t), 1);
+      const f = pick(CH_FIRST), l = pick(CH_LAST), base = pick(t.texts), text = base + (t.tag && !base.includes('#') && Math.random() < 0.5 ? ' ' + t.tag : '');
+      c.chirps.push({ y: c.year, m: c.month, who: f + ' ' + l, h: '@' + (f + l).toLowerCase().normalize('NFD').replace(/[^a-z]/g, '') + (Math.random() < 0.4 ? Math.floor(Math.random() * 99) : ''), av: pick(CH_AV), text, mood: t.mood, likes: Math.floor(Math.random() * (5 + (c.stats.pop || 0) / 40)), x: t.at ? t.at.x : undefined, z: t.at ? t.at.z : undefined }); made++;
+      if (!T.length) break; }
+    if (c.chirps.length > 60) c.chirps.splice(0, c.chirps.length - 60);
+    state.chirpUnread = (state.chirpUnread || 0) + made; updateChirpBadge(); if (state.panel === 'chirper') renderPanel();
+    return made;
+  }
+  function chirpMood() { const L = (state.city.chirps || []).slice(-24).filter(q => q.mood); if (L.length < 4) return null; return Math.round(100 * L.filter(q => q.mood > 0).length / L.length); }
+  function updateChirpBadge() { const b = document.getElementById('chirp-badge'); if (!b) return; const n = state.chirpUnread || 0; b.hidden = !n; b.textContent = n > 9 ? '9+' : String(n); }
+  function renderChirper() {
+    const c = state.city, L = (c.chirps || []).slice().reverse(), mood = chirpMood();
+    const head = `<p class="sub">O que os moradores andam dizendo. Reclamação repetida é sinal do que arrumar.</p>` + (mood !== null ? `<div class="row"><span>Humor nas redes</span><b>${mood >= 60 ? '😊' : mood >= 40 ? '😐' : '😠'} ${mood}% positivo</b></div>` : '');
+    const html = head + (L.length ? '<ul class="chirps">' + L.map((q, i) => `<li class="${q.mood > 0 ? 'pos' : q.mood < 0 ? 'neg' : ''}"><span class="av">${q.av}</span><div><div><b>${esc(q.who)}</b> <small>${esc(q.h)} · ${MONTHS[((q.m || 1) - 1 + 12) % 12]} ano ${q.y}</small></div><div>${esc(q.text)}</div><small>❤️ ${q.likes}${q.x !== undefined ? ` · <button class="btn small ghost" data-cgo="${L.length - 1 - i}">📍 Ver</button>` : ''}</small></div></li>`).join('') + '</ul>' : '<p class="sub">Ninguém postou nada ainda. Assim que a cidade tiver moradores, eles começam a comentar.</p>');
+    return { title: '🐦 Chirper', html, after: body => body.querySelectorAll('[data-cgo]').forEach(b => b.addEventListener('click', () => { const q = c.chirps[+b.dataset.cgo]; if (q) { goTo(q.x, q.z); sfx('click'); } })) };
+  }
   function renderNews() {
     const c = state.city; const items = c.log.slice().reverse();
     const html = items.length
@@ -10898,6 +10962,7 @@ const Snd = (function () {
     const tr = R3.takeTravel(); if (tr.walked || tr.driven) { c.counters.distWalked += tr.walked; c.counters.distDriven += tr.driven; }
     if (state.monthsSinceSave >= 2) { state.monthsSinceSave = 0; saveLocal(); state.dbDirty = true; scheduleCloudSave(false); }
     if (c.month % 3 === 0) refreshToolLocks();
+    if (Math.random() < 0.75) genChirps(1 + (Math.random() < 0.4 ? 1 : 0));
     if (state.panel === 'budget' || state.panel === 'missions' || (state.panel === 'info' && c.month % 2 === 0)) renderPanel();
     if (state.pending && state.pending.mode !== 'place') showPending(); // o preço pode ter mudado
   }
@@ -10952,6 +11017,7 @@ const Snd = (function () {
     initCloud();
     $('#btn-menu').addEventListener('click', () => { togglePanel('menu'); sfx('click'); });
     $('#btn-news').addEventListener('click', () => { togglePanel('news'); sfx('click'); });
+    { const cb = document.getElementById('btn-chirp'); if (cb) cb.addEventListener('click', () => { togglePanel('chirper'); sfx('click'); }); }
     $('#btn-todo').addEventListener('click', () => { togglePanel('todo'); sfx('click'); });
     $('#hud-warn').addEventListener('click', onWarnClick);
     $('#panel-close').addEventListener('click', closePanel);
@@ -10963,7 +11029,7 @@ const Snd = (function () {
     document.addEventListener('visibilitychange', () => { if (document.hidden) { saveLocal(); scheduleCloudSave(true); } else state.last = performance.now(); });
     window.addEventListener('pagehide', () => saveLocal());
     selectCat('hand');
-    window.CidadeNova = { get city() { return state.city; }, adoptCity, openIntro, closeIntro, showNotes, R3, Sim, enterExplore, exitExplore, selectCat, setTool, tapTile, confirmPending, clearPending, openPanel, closePanel, doUndo, get undoN() { return undoStack.length; }, get state() { return state; } };
+    window.CidadeNova = { genChirps, chirpTopics, get city() { return state.city; }, adoptCity, openIntro, closeIntro, showNotes, R3, Sim, enterExplore, exitExplore, selectCat, setTool, tapTile, confirmPending, clearPending, openPanel, closePanel, doUndo, get undoN() { return undoStack.length; }, get state() { return state; } };
     if (source === 'new') saveLocal();
     state.last = performance.now();
     requestAnimationFrame(loop);
